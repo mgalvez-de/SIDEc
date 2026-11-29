@@ -34,6 +34,7 @@ class ArbaciaImageAnalysisTest extends TestCase
     private $microscope;
     private $camera;
     private $photos = 0;
+    private static $jpeg;   // Bytes de tests/fixtures/foto_prueba.jpg
 
     protected function setUp(): void
     {
@@ -56,10 +57,15 @@ class ArbaciaImageAnalysisTest extends TestCase
         return ArbaciaLarvalStage::create(['sample' => 'M-ARB-1', 'matrix' => 'Agua de mar']);
     }
 
-    // Cada foto es distinta (otro ancho, otro SHA-256): las fotos vigentes repetidas se rechazan
+    // Foto JPG real de 640x512 (tests/fixtures/foto_prueba.jpg, sintética), leída una sola vez por clase.
+    // No usa UploadedFile::fake()->image() porque requiere GD y la imagen del servidor no lo trae.
+    // A cada foto se le agrega un sufijo único después del fin del JPG: sigue siendo un JPG válido
+    // pero con otro SHA-256, porque las fotos vigentes repetidas se rechazan.
     private function photo(string $name = 'foto.jpg'): UploadedFile
     {
-        return UploadedFile::fake()->image($name, 640 + $this->photos++, 512);
+        self::$jpeg ??= file_get_contents(base_path('tests/fixtures/foto_prueba.jpg'));
+
+        return UploadedFile::fake()->createWithContent($name, self::$jpeg . 'foto-' . $this->photos++);
     }
 
     // Fixtures con el formato real de la API (resources/fixtures/larvas_api)
