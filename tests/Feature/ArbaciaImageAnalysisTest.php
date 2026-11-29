@@ -101,11 +101,34 @@ class ArbaciaImageAnalysisTest extends TestCase
         ], $overrides);
     }
 
+    // El panel de la planilla envía todo con fetch y espera JSON
+    private const JSON = ['Accept' => 'application/json'];
+
     private function upload($user, $bioassay, UploadedFile $file, array $overrides = [], string $section = 'arbacia-larval-stage')
     {
         return $this->actingAs($user)->post(
             route("$section.analyses.store", $bioassay),
-            $this->fields($overrides) + ['image' => $file]
+            $this->fields($overrides) + ['image' => $file],
+            self::JSON
+        );
+    }
+
+    private function supersede($user, ImageAnalysis $analysis, ?UploadedFile $file = null, string $reason = 'Foto desenfocada')
+    {
+        return $this->actingAs($user)->post(
+            route('arbacia-larval-stage.analyses.supersede', $analysis),
+            $this->fields() + ['image' => $file ?: $this->photo(), 'reason' => $reason],
+            self::JSON
+        );
+    }
+
+    // Como el panel: POST con _method=PATCH
+    private function void($user, ImageAnalysis $analysis, string $reason = 'Réplica equivocada')
+    {
+        return $this->actingAs($user)->post(
+            route('arbacia-larval-stage.analyses.void', $analysis),
+            ['_method' => 'PATCH', 'reason' => $reason],
+            self::JSON
         );
     }
 
@@ -120,8 +143,8 @@ class ArbaciaImageAnalysisTest extends TestCase
         Http::fake(['larvas.test/*' => Http::response($body, 200)]);
 
         $this->upload($analist, $bioassay, $file)
-            ->assertRedirect(route('arbacia-larval-stage.edit', $bioassay) . '#analisis-imagenes')
-            ->assertSessionHas('success');
+            ->assertCreated()
+            ->assertJsonPath('status', 'completed');
 
         $analysis = ImageAnalysis::sole();
         $this->assertSame(ImageAnalysis::STATUS_COMPLETED, $analysis->status);
@@ -181,11 +204,7 @@ class ArbaciaImageAnalysisTest extends TestCase
 
     private function uploadJson($user, $bioassay, array $overrides = [], string $section = 'arbacia-larval-stage', ?UploadedFile $file = null)
     {
-        return $this->actingAs($user)->post(
-            route("$section.analyses.store", $bioassay),
-            $this->fields($overrides) + ['image' => $file ?: $this->photo()],
-            ['Accept' => 'application/json']
-        );
+        return $this->upload($user, $bioassay, $file ?: $this->photo(), $overrides, $section);
     }
 
     public function test_json_upload_returns_photo_and_replica_counts_and_fills_the_sheet()
@@ -214,12 +233,13 @@ class ArbaciaImageAnalysisTest extends TestCase
         $this->assertSame([13, 29, 44.83], [$bioassay->control_data['r1_larva'], $bioassay->control_data['r1_total'], $bioassay->control_data['r1_percent']]);
         $this->assertSame($analist->id, (int) $bioassay->updated_by);
 
-        // El panel embebe los totales y muestra el avance de la réplica
+        // El resumen del panel muestra la réplica con su avance, y el panel embebe los totales y las fotos
         $this->actingAs($analist)->get(route('arbacia-larval-stage.edit', $bioassay))
             ->assertOk()
-            ->assertSee('Larva/Total: 13 / 29')
-            ->assertSee('Avance: 29 de 100 individuos')
-            ->assertSee('"control|1":', false);
+            ->assertSeeInOrder(['Control · Réplica 1', '13 / 29', '29 de 100 individuos'])
+            ->assertSee('data-row="control" data-replica="1"', false)
+            ->assertSee('"control|1":', false)
+            ->assertSee($analysis->uuid);
     }
 
     public function test_photos_add_up_and_fill_control_and_numeric_rows_with_average_and_inhibition()
@@ -273,8 +293,7 @@ class ArbaciaImageAnalysisTest extends TestCase
         $this->assertCount(4, Storage::disk('local')->allFiles('arbacia/analyses'));
         Http::assertSentCount(4);
 
-        // Sin JS (formulario normal) también se rechaza; otra réplica sigue aceptando fotos
-        $this->upload($analist, $bioassay, $this->photo(), ['row_key' => 'control', 'replica' => 1])->assertSessionHasErrors('replica');
+        // Otra réplica sigue aceptando fotos
         $this->uploadJson($analist, $bioassay, ['row_key' => 'control', 'replica' => 2])->assertCreated();
         Http::assertSentCount(5);
     }
@@ -314,18 +333,42 @@ class ArbaciaImageAnalysisTest extends TestCase
         $this->uploadJson($analist, $bioassay, ['row_key' => 'control', 'replica' => 1]);
         [$first, $second] = ImageAnalysis::orderBy('id')->get();
 
-        // Reemplazar: la réplica sigue con 2 fotos vigentes
-        $this->actingAs($analist)->post(route('arbacia-larval-stage.analyses.supersede', $first), $this->fields() + [
-            'image' => $this->photo(), 'reason' => 'Foto desenfocada',
-        ])->assertSessionHas('success');
-        $this->assertSame([26, 58], [$bioassay->fresh()->control_data['r1_larva'], $bioassay->fresh()->control_data['r1_total']]);
+        // Reemplazar: la réplica sigue con 2 fotos vigentes; responde la foto nueva, la réplica y sus 3 fotos
+        $response = $this->supersede($analist, $first)->assertCreated();
+        $third = ImageAnalysis::latest('id')->first();
+        $response->assertJson([
+            'status' => 'completed',
+            'message' => 'Foto reemplazada: Control, réplica 1, foto 3. Instancias detectadas: 29.',
+            'warning' => null,
+            'analysis' => ['uuid' => $third->uuid, 'photo_number' => 3, 'status' => 'completed', 'larva' => 13, 'total' => 29],
+            'replica' => ['row_key' => 'control', 'replica' => 1, 'larva' => 26, 'total' => 58, 'percent' => 44.83, 'photos' => 2, 'complete' => false],
+        ]);
+        $this->assertSame([1, 2, 3], array_column($response->json('photos'), 'photo_number'));
+        $this->assertSame(['superseded', 'completed', 'completed'], array_column($response->json('photos'), 'status'));
+        $response->assertJsonPath('photos.0.replaced_by', 3)
+            ->assertJsonPath('photos.0.reason', 'Foto desenfocada')
+            ->assertJsonPath('photos.0.supersede_url', null)
+            ->assertJsonPath('photos.1.void_url', route('arbacia-larval-stage.analyses.void', $second));
+        $control = $bioassay->fresh()->control_data;
+        $this->assertSame([26, 58, 44.83], [$control['r1_larva'], $control['r1_total'], $control['r1_percent']]);
 
         // Anular: queda 1
-        $this->actingAs($analist)->patch(route('arbacia-larval-stage.analyses.void', $second), ['reason' => 'Réplica equivocada']);
+        $this->void($analist, $second)
+            ->assertOk()
+            ->assertJson([
+                'status' => 'superseded',
+                'message' => 'Foto anulada: Control, réplica 1, foto 2. Queda registrada con su motivo.',
+                'analysis' => ['uuid' => $second->uuid, 'status' => 'superseded', 'status_text' => 'Anulada', 'reason' => 'Réplica equivocada', 'void_url' => null],
+                'replica' => ['larva' => 13, 'total' => 29, 'photos' => 1],
+            ])
+            ->assertJsonCount(3, 'photos')
+            ->assertJsonPath('photos.1.status_text', 'Anulada');
         $this->assertSame([13, 29], [$bioassay->fresh()->control_data['r1_larva'], $bioassay->fresh()->control_data['r1_total']]);
 
         // Anular la última: la réplica queda vacía y la manual no cambia
-        $this->actingAs($analist)->patch(route('arbacia-larval-stage.analyses.void', ImageAnalysis::current()->sole()), ['reason' => 'Réplica equivocada']);
+        $this->void($analist, $third)
+            ->assertOk()
+            ->assertJson(['replica' => ['larva' => 0, 'total' => 0, 'percent' => null, 'photos' => 0, 'complete' => false]]);
         $control = $bioassay->fresh()->control_data;
         $this->assertSame([null, null, null], [$control['r1_larva'], $control['r1_total'], $control['r1_percent']]);
         $this->assertSame([40, 80, 50], [$control['r2_larva'], $control['r2_total'], $control['r2_percent']]);
@@ -395,16 +438,13 @@ class ArbaciaImageAnalysisTest extends TestCase
 
         $this->uploadJson($analist, $bioassay, ['row_key' => '3', 'replica' => 2], 'arbacia-larval-stage', $file)->assertCreated();
 
-        // Misma foto en otra réplica (con JSON y sin JS)
+        // Misma foto en otra réplica
         $this->uploadJson($analist, $bioassay, ['row_key' => 'control', 'replica' => 1], 'arbacia-larval-stage', $file)
             ->assertStatus(422)
             ->assertJsonPath('errors.image.0', 'Esta foto ya está analizada en Fila 3, réplica 2, foto 1.');
-        $this->upload($analist, $bioassay, $file, ['row_key' => 'control', 'replica' => 1])->assertSessionHasErrors('image');
 
         // Tampoco sirve como reemplazo
-        $this->actingAs($analist)->post(route('arbacia-larval-stage.analyses.supersede', ImageAnalysis::sole()), $this->fields() + [
-            'image' => $file, 'reason' => 'Foto desenfocada',
-        ])->assertSessionHasErrors('image');
+        $this->supersede($analist, ImageAnalysis::sole(), $file)->assertJsonValidationErrors('image');
 
         $this->assertSame(1, ImageAnalysis::count());
         $this->assertCount(1, Storage::disk('local')->allFiles('arbacia/analyses'));
@@ -435,7 +475,7 @@ class ArbaciaImageAnalysisTest extends TestCase
         $this->fakeApi();
 
         $this->uploadJson($analist, $bioassay, ['row_key' => '3', 'replica' => 2], 'arbacia-larval-stage', $file);
-        $this->actingAs($analist)->patch(route('arbacia-larval-stage.analyses.void', ImageAnalysis::sole()), ['reason' => 'Réplica equivocada']);
+        $this->void($analist, ImageAnalysis::sole())->assertOk();
 
         $this->uploadJson($analist, $bioassay, ['row_key' => '3', 'replica' => 1], 'arbacia-larval-stage', $file)->assertCreated();
 
@@ -479,12 +519,13 @@ class ArbaciaImageAnalysisTest extends TestCase
             ->assertSee(route('arbacia-fertilization.analyses.store', $bioassay), false);
 
         $this->upload($analist, $bioassay, $file, ['row_key' => '1', 'replica' => 3], 'arbacia-fertilization')
-            ->assertSessionHasNoErrors();
+            ->assertCreated()
+            ->assertJsonPath('replica', null); // Fecundación no recibe conteos de la IA en la planilla
         $this->assertSame(ArbaciaFertilization::class, ImageAnalysis::sole()->analyzable_type);
 
         // Fecundación no tiene fila "control" separada ni réplica 4
-        $this->upload($analist, $bioassay, $this->photo(), ['row_key' => 'control'], 'arbacia-fertilization')->assertSessionHasErrors('row_key');
-        $this->upload($analist, $bioassay, $this->photo(), ['replica' => 4], 'arbacia-fertilization')->assertSessionHasErrors('replica');
+        $this->upload($analist, $bioassay, $this->photo(), ['row_key' => 'control'], 'arbacia-fertilization')->assertJsonValidationErrors('row_key');
+        $this->upload($analist, $bioassay, $this->photo(), ['replica' => 4], 'arbacia-fertilization')->assertJsonValidationErrors('replica');
     }
 
     public function errorResponses(): array
@@ -511,7 +552,9 @@ class ArbaciaImageAnalysisTest extends TestCase
         $body = $this->fixtureRaw($fixture);
         Http::fake(['larvas.test/*' => Http::response($body, $status)]);
 
-        $this->upload($analist, $bioassay, $this->photo())->assertSessionHas('error');
+        $this->upload($analist, $bioassay, $this->photo())
+            ->assertCreated()
+            ->assertJson(['status' => 'failed', 'analysis' => ['error_code' => $code]]);
 
         $analysis = ImageAnalysis::sole();
         $this->assertSame(ImageAnalysis::STATUS_FAILED, $analysis->status);
@@ -571,17 +614,32 @@ class ArbaciaImageAnalysisTest extends TestCase
 
     // ===== Validaciones y permisos =====
 
-    public function test_validated_bioassay_does_not_accept_photos()
+    public function test_validated_bioassay_does_not_accept_uploads_replacements_or_voids()
     {
         $analist = $this->userWithRole('Analist');
         $bioassay = $this->larval();
+        $this->fakeApi();
+        $this->uploadJson($analist, $bioassay, ['row_key' => 'control', 'replica' => 1])->assertCreated();
+        $analysis = ImageAnalysis::sole();
         $bioassay->update(['validated_by' => $this->userWithRole('Manager')->id, 'validated_at' => now()]);
-        Http::fake();
+        $sheet = $bioassay->fresh()->control_data;
 
         $this->upload($analist, $bioassay, $this->photo())->assertForbidden();
+        $this->supersede($analist, $analysis)->assertForbidden();
+        $this->void($analist, $analysis)->assertForbidden();
 
-        $this->assertSame(0, ImageAnalysis::count());
-        Http::assertNothingSent();
+        $this->assertSame(1, ImageAnalysis::count());
+        $this->assertSame([ImageAnalysis::STATUS_COMPLETED, null], [$analysis->fresh()->status, $analysis->fresh()->voided_by]);
+        $this->assertSame($sheet, $bioassay->fresh()->control_data);
+        Http::assertSentCount(1);
+
+        // El panel queda en solo lectura: sin formulario de subida ni URL para reemplazar o anular
+        $this->actingAs($analist)->get(route('arbacia-larval-stage.edit', $bioassay))
+            ->assertOk()
+            ->assertSee('Bioensayo validado: no se pueden agregar, reemplazar ni anular fotos.')
+            ->assertDontSee('id="analysisUploadForm"', false)
+            ->assertSee('"supersede_url":null', false)
+            ->assertDontSee('\/reemplazar', false);
     }
 
     public function test_only_jpg_png_and_bmp_are_accepted_and_required_fields_are_checked()
@@ -591,10 +649,10 @@ class ArbaciaImageAnalysisTest extends TestCase
         Http::fake();
 
         $tiff = UploadedFile::fake()->create('foto.tiff', 100, 'image/tiff');
-        $this->upload($analist, $bioassay, $tiff)->assertSessionHasErrors('image');
+        $this->upload($analist, $bioassay, $tiff)->assertJsonValidationErrors('image');
 
         $this->upload($analist, $bioassay, $this->photo(), ['fixative' => '', 'magnification' => '', 'microscope_id' => $this->camera->id])
-            ->assertSessionHasErrors(['fixative', 'magnification', 'microscope_id']);
+            ->assertJsonValidationErrors(['fixative', 'magnification', 'microscope_id']);
 
         $this->assertSame(0, ImageAnalysis::count());
         Http::assertNothingSent();
@@ -615,7 +673,7 @@ class ArbaciaImageAnalysisTest extends TestCase
 
         // Calibración vencida: no se puede medir en µm
         $this->upload($analist, $bioassay, $this->photo(), ['optical_configuration_id' => $optical->id, 'requested_um' => 1])
-            ->assertSessionHasErrors('optical_configuration_id');
+            ->assertJsonValidationErrors('optical_configuration_id');
         Http::assertNothingSent();
 
         // Con calibración vigente se envía um_per_px
@@ -625,7 +683,7 @@ class ArbaciaImageAnalysisTest extends TestCase
         ]);
         $file = $this->photo();
         Http::fake(['larvas.test/*' => Http::response($this->predictBody($file), 200)]);
-        $this->upload($analist, $bioassay, $file, ['optical_configuration_id' => $optical->id, 'requested_um' => 1])->assertSessionHasNoErrors();
+        $this->upload($analist, $bioassay, $file, ['optical_configuration_id' => $optical->id, 'requested_um' => 1])->assertCreated();
 
         $analysis = ImageAnalysis::sole();
         $this->assertSame(0.645, $analysis->um_per_px);
@@ -652,9 +710,12 @@ class ArbaciaImageAnalysisTest extends TestCase
 
         // La de reemplazo falla: la original sigue vigente
         $next = Http::response($this->fixtureRaw('error_503'), 503);
-        $this->actingAs($analist)->post(route('arbacia-larval-stage.analyses.supersede', $original), $this->fields() + [
-            'image' => $this->photo('nueva.jpg'), 'reason' => 'Foto desenfocada',
-        ])->assertSessionHas('error');
+        $failed = $this->supersede($analist, $original, $this->photo('nueva.jpg'))
+            ->assertCreated()
+            ->assertJson(['status' => 'failed', 'replica' => ['larva' => 13, 'total' => 29, 'photos' => 1]])
+            ->assertJsonPath('photos.0.status', 'completed')
+            ->assertJsonPath('photos.1.status', 'failed');
+        $this->assertStringEndsWith('La foto anterior sigue vigente.', $failed->json('message'));
         $this->assertSame(ImageAnalysis::STATUS_COMPLETED, $original->fresh()->status);
 
         $this->assertNull($original->fresh()->voided_by);
@@ -665,9 +726,7 @@ class ArbaciaImageAnalysisTest extends TestCase
         $when = now()->addHours(2)->startOfMinute();
         Carbon::setTestNow($when);
         $next = Http::response($this->predictBody($replacement), 200);
-        $this->actingAs($other)->post(route('arbacia-larval-stage.analyses.supersede', $original), $this->fields() + [
-            'image' => $replacement, 'reason' => 'Foto desenfocada',
-        ])->assertSessionHas('success');
+        $response = $this->supersede($other, $original, $replacement)->assertCreated()->assertJsonPath('status', 'completed');
         Carbon::setTestNow();
 
         $original->refresh();
@@ -680,8 +739,10 @@ class ArbaciaImageAnalysisTest extends TestCase
         $this->assertSame($analist->id, (int) $original->performed_by); // el autor de la foto no cambia
         $this->assertSame('Reemplazada', $original->statusLabel()[0]);
 
+        $response->assertJsonPath('photos.0.voided_text', "Reemplazada por {$other->name} el " . $when->format('d/m/Y H:i'))
+            ->assertJsonPath('photos.0.reason', 'Foto desenfocada')
+            ->assertJsonPath('photos.0.replaced_by', (int) $new->photo_number);
         $expected = "Reemplazada por {$other->name} el " . $when->format('d/m/Y H:i') . ' · Motivo: Foto desenfocada';
-        $this->actingAs($analist)->get(route('arbacia-larval-stage.edit', $bioassay))->assertOk()->assertSee($expected);
         $this->actingAs($analist)->get(route('arbacia-larval-stage.analyses.show', $original))->assertOk()->assertSee($expected);
         $this->assertSame([$original->row_key, $original->replica], [$new->row_key, $new->replica]);
         $this->assertSame(3, ImageAnalysis::count()); // nada se borra: original, intento fallido y reemplazo
@@ -696,16 +757,15 @@ class ArbaciaImageAnalysisTest extends TestCase
         $this->upload($analist, $bioassay, $file);
         $analysis = ImageAnalysis::sole();
 
-        $this->actingAs($analist)->patch(route('arbacia-larval-stage.analyses.void', $analysis), ['reason' => ''])
-            ->assertSessionHasErrors('reason');
+        $this->void($analist, $analysis, '')->assertJsonValidationErrors('reason');
+        $this->void($analist, $analysis, 'Mal')->assertJsonValidationErrors('reason'); // mínimo 5 caracteres
 
         $this->assertNull($analysis->fresh()->voided_by);
 
         $supervisor = $this->userWithRole('Supervisor');
         $when = now()->addHour()->startOfMinute();
         Carbon::setTestNow($when);
-        $this->actingAs($supervisor)->patch(route('arbacia-larval-stage.analyses.void', $analysis), ['reason' => 'Réplica equivocada'])
-            ->assertSessionHas('success');
+        $response = $this->void($supervisor, $analysis)->assertOk();
         Carbon::setTestNow();
 
         $analysis->refresh();
@@ -716,14 +776,91 @@ class ArbaciaImageAnalysisTest extends TestCase
         $this->assertSame('Anulada', $analysis->statusLabel()[0]);
         $this->assertSame(0, ImageAnalysis::current()->count());
 
+        $response->assertJsonPath('photos.0.voided_text', "Anulada por {$supervisor->name} el " . $when->format('d/m/Y H:i'))
+            ->assertJsonPath('photos.0.reason', 'Réplica equivocada');
         $expected = "Anulada por {$supervisor->name} el " . $when->format('d/m/Y H:i') . ' · Motivo: Réplica equivocada';
-        $this->actingAs($analist)->get(route('arbacia-larval-stage.edit', $bioassay))->assertOk()->assertSee($expected);
         $this->actingAs($analist)->get(route('arbacia-larval-stage.analyses.show', $analysis))->assertOk()->assertSee($expected);
 
         // Un segundo intento no cambia el autor ni la fecha
-        $this->actingAs($analist)->patch(route('arbacia-larval-stage.analyses.void', $analysis), ['reason' => 'Otra vez'])
-            ->assertSessionHas('error');
+        $this->void($analist, $analysis, 'Otra vez')
+            ->assertStatus(409)
+            ->assertJsonPath('message', "No se registró tu cambio: la foto 1 ya estaba anulada por {$supervisor->name} el "
+                . $when->format('d/m/Y H:i') . ' (motivo: Réplica equivocada).');
         $this->assertSame($supervisor->id, (int) $analysis->fresh()->voided_by);
+    }
+
+    public function test_replacing_or_voiding_an_already_replaced_photo_answers_409_and_changes_nothing()
+    {
+        $analist = $this->userWithRole('Analist');
+        $bioassay = $this->larval();
+        $this->fakeApi();
+        $this->uploadJson($analist, $bioassay, ['row_key' => 'control', 'replica' => 1]);
+        $original = ImageAnalysis::sole();
+        $this->supersede($analist, $original)->assertCreated();
+
+        $original->refresh();
+        $count = ImageAnalysis::count();
+        $sheet = $bioassay->fresh()->control_data;
+        $files = count(Storage::disk('local')->allFiles('arbacia/analyses'));
+
+        $this->supersede($this->userWithRole('Analist'), $original)
+            ->assertStatus(409)
+            ->assertJsonPath('message', "No se registró tu cambio: la foto 1 ya estaba reemplazada por {$analist->name} el "
+                . $original->voided_at->format('d/m/Y H:i') . ' (motivo: Foto desenfocada).')
+            ->assertJson(['replica' => ['larva' => 13, 'total' => 29, 'photos' => 1]])
+            ->assertJsonCount(2, 'photos');
+        $voidAgain = $this->void($this->userWithRole('Analist'), $original)->assertStatus(409);
+        $this->assertStringStartsWith('No se registró tu cambio: la foto 1 ya estaba reemplazada', $voidAgain->json('message'));
+
+        // Ni la foto ni la planilla cambian, y no se guarda ni se analiza otra imagen
+        $this->assertSame($count, ImageAnalysis::count());
+        $this->assertSame(
+            [$original->status, $original->superseded_by_id, $original->void_reason, $original->voided_by],
+            [$original->fresh()->status, $original->fresh()->superseded_by_id, $original->fresh()->void_reason, $original->fresh()->voided_by]
+        );
+        $this->assertSame($sheet, $bioassay->fresh()->control_data);
+        $this->assertCount($files, Storage::disk('local')->allFiles('arbacia/analyses'));
+        Http::assertSentCount(2);
+    }
+
+    public function test_photos_list_includes_failed_replaced_and_voided_photos_with_their_status()
+    {
+        $analist = $this->userWithRole('Analist');
+        $bioassay = $this->larval();
+        $fail = false;
+        $this->fakeApiThatCanFail($fail);
+
+        $this->uploadJson($analist, $bioassay, ['row_key' => '2', 'replica' => 3]);   // foto 1: reemplazada
+        $this->uploadJson($analist, $bioassay, ['row_key' => '2', 'replica' => 3]);   // foto 2: anulada
+        $fail = true;
+        $this->uploadJson($analist, $bioassay, ['row_key' => '2', 'replica' => 3]);   // foto 3: fallida
+        $fail = false;
+        $this->uploadJson($analist, $bioassay, ['row_key' => '2', 'replica' => 4]);   // otra réplica: no aparece
+        [$first, $second] = ImageAnalysis::orderBy('id')->get();
+        $this->supersede($analist, $first, null, 'Foto movida');                   // foto 4: vigente
+        $response = $this->void($analist, $second, 'Réplica equivocada')->assertOk();
+
+        $photos = collect($response->json('photos'));
+        $this->assertSame([1, 2, 3, 4], $photos->pluck('photo_number')->all());
+        $this->assertSame(['2|3'], $photos->map(fn ($p) => "{$p['row_key']}|{$p['replica']}")->unique()->values()->all());
+        $this->assertSame(
+            [['superseded', 'Reemplazada', 'secondary'], ['superseded', 'Anulada', 'secondary'], ['failed', 'Falló', 'danger'], ['completed', 'Analizada', 'success']],
+            $photos->map(fn ($p) => [$p['status'], $p['status_text'], $p['status_color']])->all()
+        );
+
+        [$replaced, $voided, $failed, $valid] = $photos->all();
+        $this->assertSame(['Foto movida', 4, null], [$replaced['reason'], $replaced['replaced_by'], $replaced['void_url']]);
+        $this->assertStringStartsWith("Reemplazada por {$analist->name} el ", $replaced['voided_text']);
+        $this->assertSame(['Réplica equivocada', null], [$voided['reason'], $voided['replaced_by']]);
+        $this->assertStringStartsWith("Anulada por {$analist->name} el ", $voided['voided_text']);
+        $this->assertSame(['api_model_not_loaded', LarvasApiException::MESSAGES['api_model_not_loaded'], null, null],
+            [$failed['error_code'], $failed['error_message'], $failed['larva'], $failed['total']]);
+        $this->assertNotNull($failed['void_url']); // una fallida todavía se puede anular o reemplazar
+        $this->assertSame([13, 29, 'EQ-MIC-01 / EQ-CAM-01 · 10x', 'Lugol', $analist->name],
+            [$valid['larva'], $valid['total'], $valid['equipment'], $valid['fixative'], $valid['analyst']]);
+        $this->assertSame(route('arbacia-larval-stage.analyses.show', $valid['uuid']), $valid['url']);
+        $this->assertSame(route('arbacia-larval-stage.analyses.supersede', $valid['uuid']), $valid['supersede_url']);
+        $this->assertArrayHasKey('border', $valid);
     }
 
     public function test_an_analysis_cannot_be_modified_or_deleted_outside_the_allowed_columns()
@@ -889,7 +1026,7 @@ class ArbaciaImageAnalysisTest extends TestCase
             return $next;
         });
         $this->upload($analist, $bioassay, $file);
-        $this->actingAs($analist)->patch(route('arbacia-larval-stage.analyses.void', ImageAnalysis::sole()), ['reason' => 'Réplica equivocada']);
+        $this->void($analist, ImageAnalysis::sole())->assertOk();
         $this->assertSame(0, ImageAnalysis::current()->count());
 
         $this->assertDeletionBlocked('arbacia-larval-stage', $bioassay, $entry);

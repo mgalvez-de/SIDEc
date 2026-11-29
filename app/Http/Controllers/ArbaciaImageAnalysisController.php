@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Equipment;
 use App\Models\ImageAnalysis;
 use App\Models\OpticalConfiguration;
 use App\Services\ArbaciaReplicaCounts;
@@ -25,6 +24,7 @@ use Illuminate\Validation\ValidationException;
  * borra nada: la anterior queda "superseded" con su motivo. Después de cada cambio, la réplica se
  * recalcula con sus fotos vigentes y el resultado se escribe en la planilla (ArbaciaReplicaCounts).
  * Una réplica acepta fotos hasta llegar a config('larvas_api.replica_target') individuos.
+ * Subir, reemplazar y anular responden JSON al panel de la planilla, con la réplica y sus fotos al día.
  */
 class ArbaciaImageAnalysisController extends Controller
 {
@@ -64,13 +64,7 @@ class ArbaciaImageAnalysisController extends Controller
         [$analysis, $warning] = $this->analyze($request, $record, $data, $sha256, $rowKey, $replicaNumber);
         $totals = $this->counts->applyToSheet($record);
 
-        if ($request->expectsJson()) {
-            $sheetLinked = isset(ImageAnalysis::SECTIONS[$section]['larva_class']);
-
-            return $this->jsonResult($section, $record, $analysis, $warning, $sheetLinked ? $this->counts->replica($totals, $rowKey, $replicaNumber) : null);
-        }
-
-        return $this->backToSheet($section, $record, $analysis, $warning, 'Foto analizada');
+        return $this->jsonResult($section, $record, $analysis, $totals, $this->resultMessage($section, $analysis, 'Foto analizada'), $warning, 201);
     }
 
     // Detalle del análisis: conteos, trazabilidad, polígonos y respuesta cruda
@@ -116,7 +110,7 @@ class ArbaciaImageAnalysisController extends Controller
         $this->authorize('update', $record);
 
         if (! $analysis->canBeReplaced()) {
-            return back()->with('error', 'Esta foto ya fue reemplazada o anulada.');
+            return $this->alreadyReplaced($section, $record, $analysis);
         }
 
         $data = $this->validatePhoto($request, $section, false);
@@ -126,7 +120,9 @@ class ArbaciaImageAnalysisController extends Controller
         [$new, $warning] = $this->analyze($request, $record, $data, $sha256, $analysis->row_key, (int) $analysis->replica);
 
         if ($new->status !== ImageAnalysis::STATUS_COMPLETED) {
-            return $this->backToSheet($section, $record, $new, $warning, 'Foto de reemplazo', 'La foto anterior sigue vigente.');
+            $message = $this->resultMessage($section, $new, 'Foto de reemplazo', 'La foto anterior sigue vigente.');
+
+            return $this->jsonResult($section, $record, $new, $this->counts->totals($record), $message, $warning, 201);
         }
 
         $replaced = DB::transaction(function () use ($analysis, $new, $reason) {
@@ -145,11 +141,11 @@ class ArbaciaImageAnalysisController extends Controller
 
             return true;
         });
-        $this->counts->applyToSheet($record);
+        $totals = $this->counts->applyToSheet($record);
 
         $extra = $replaced ? null : 'La foto anterior ya había sido reemplazada por otra persona: la nueva quedó como una foto adicional de la réplica.';
 
-        return $this->backToSheet($section, $record, $new, $warning, 'Foto reemplazada', $extra);
+        return $this->jsonResult($section, $record, $new, $totals, $this->resultMessage($section, $new, 'Foto reemplazada', $extra), $warning, 201);
     }
 
     // Anular una foto (ej. quedó en la réplica equivocada). Queda registrada con su motivo.
@@ -160,26 +156,39 @@ class ArbaciaImageAnalysisController extends Controller
         $record = $this->bioassay($section, $analysis->analyzable_id);
         $this->authorize('update', $record);
 
+        if (! $analysis->canBeReplaced()) {
+            return $this->alreadyReplaced($section, $record, $analysis);
+        }
+
         $data = $request->validate(
             ['reason' => 'required|string|min:5|max:1000'],
             [],
             ['reason' => 'motivo']
         );
 
-        if (! $analysis->canBeReplaced()) {
-            return back()->with('error', 'Esta foto ya fue reemplazada o anulada.');
+        $voided = DB::transaction(function () use ($analysis, $data) {
+            $current = ImageAnalysis::whereKey($analysis->id)->lockForUpdate()->first();
+            if (! $current->canBeReplaced()) {
+                return false; // otra persona la reemplazó o anuló en paralelo
+            }
+
+            $current->update([
+                'status' => ImageAnalysis::STATUS_SUPERSEDED,
+                'void_reason' => $data['reason'],
+                'voided_by' => auth()->id(),
+                'voided_at' => now(),
+            ]);
+
+            return true;
+        });
+        if (! $voided) {
+            return $this->alreadyReplaced($section, $record, $analysis);
         }
 
-        $analysis->update([
-            'status' => ImageAnalysis::STATUS_SUPERSEDED,
-            'void_reason' => $data['reason'],
-            'voided_by' => auth()->id(),
-            'voided_at' => now(),
-        ]);
-        $this->counts->applyToSheet($record);
+        $totals = $this->counts->applyToSheet($record);
+        $message = 'Foto anulada: ' . $this->photoName($section, $analysis) . '. Queda registrada con su motivo.';
 
-        return redirect()->to(route("$section.edit", $record) . '#analisis-imagenes')
-            ->with('success', 'Foto anulada: ' . $this->photoName($section, $analysis, $record) . '. Queda registrada con su motivo.');
+        return $this->jsonResult($section, $record, $analysis->fresh(), $totals, $message, null, 200);
     }
 
     // ===================================================================
@@ -365,64 +374,58 @@ class ArbaciaImageAnalysisController extends Controller
         return [$optical, null, $warning];
     }
 
-    private function backToSheet(string $section, Model $record, ImageAnalysis $analysis, ?string $warning, string $verb, ?string $extra = null)
+    /**
+     * Resultado para el panel: la foto, su réplica (null si la planilla no recibe conteos de la IA) y la
+     * lista de fotos de la réplica. Quien llega aquí ya puede modificar el bioensayo.
+     */
+    private function jsonResult(string $section, Model $record, ImageAnalysis $analysis, array $totals, string $message, ?string $warning, int $httpStatus)
     {
-        $redirect = redirect()->to(route("$section.edit", $record) . '#analisis-imagenes')
-            ->with(...$this->resultMessage($section, $record, $analysis, $verb, $extra));
-
-        if ($warning) {
-            $redirect->with('warning', $warning);
-        }
-
-        return $redirect;
-    }
-
-    // Resultado de una foto para el panel, con el estado de su réplica (null si la planilla no recibe conteos)
-    private function jsonResult(string $section, Model $record, ImageAnalysis $analysis, ?string $warning, ?array $replica)
-    {
-        $larvaClass = ImageAnalysis::SECTIONS[$section]['larva_class'] ?? null;
-        $summary = $analysis->summary;
-
         return response()->json([
             'status' => $analysis->status,
-            'message' => $this->resultMessage($section, $record, $analysis, 'Foto analizada')[1],
+            'message' => $message,
             'warning' => $warning,
-            'analysis' => [
-                'uuid' => $analysis->uuid,
-                'photo_number' => (int) $analysis->photo_number,
-                'status' => $analysis->status,
-                'error_code' => $analysis->error_code,
-                'error_message' => $analysis->status === ImageAnalysis::STATUS_FAILED ? $this->errorText($analysis) : null,
-                'larva' => $summary && $larvaClass ? (int) ($summary['counts_by_class'][$larvaClass] ?? 0) : null,
-                'total' => $summary ? (int) ($summary['total_instances'] ?? 0) : null,
-                'url' => route("$section.analyses.show", $analysis),
-            ],
-            'replica' => $replica,
-        ], 201);
+            'analysis' => $analysis->toPanelArray($section, true),
+        ] + $this->replicaState($section, $record, $analysis, $totals), $httpStatus);
     }
 
-    /** @return array{0: string, 1: string} [tipo de mensaje flash, texto] */
-    private function resultMessage(string $section, Model $record, ImageAnalysis $analysis, string $verb, ?string $extra = null): array
+    // 409: la foto ya fue reemplazada o anulada. Dice quién lo hizo y devuelve la réplica al día para el panel.
+    private function alreadyReplaced(string $section, Model $record, ImageAnalysis $analysis)
     {
-        $name = $this->photoName($section, $analysis, $record);
+        $analysis->refresh();
+        $message = "No se registró tu cambio: la foto {$analysis->photo_number} ya estaba "
+            . mb_strtolower(mb_substr($analysis->voidedText(), 0, 1)) . mb_substr($analysis->voidedText(), 1)
+            . " (motivo: {$analysis->void_reason}).";
+
+        return response()->json(['message' => $message]
+            + $this->replicaState($section, $record, $analysis, $this->counts->totals($record)), 409);
+    }
+
+    /** @return array{replica: array|null, photos: array} */
+    private function replicaState(string $section, Model $record, ImageAnalysis $analysis, array $totals): array
+    {
+        $sheetLinked = isset(ImageAnalysis::SECTIONS[$section]['larva_class']);
+
+        return [
+            'replica' => $sheetLinked ? $this->counts->replica($totals, $analysis->row_key, (int) $analysis->replica) : null,
+            'photos' => ImageAnalysis::forPanel($record, $section, true, $analysis->row_key, (int) $analysis->replica)->all(),
+        ];
+    }
+
+    private function resultMessage(string $section, ImageAnalysis $analysis, string $verb, ?string $extra = null): string
+    {
+        $name = $this->photoName($section, $analysis);
         $extra = $extra ? " {$extra}" : '';
 
         if ($analysis->status === ImageAnalysis::STATUS_COMPLETED) {
             $total = $analysis->summary['total_instances'] ?? 0;
 
-            return ['success', "{$verb}: {$name}. Instancias detectadas: {$total}.{$extra}"];
+            return "{$verb}: {$name}. Instancias detectadas: {$total}.{$extra}";
         }
 
-        return ['error', "{$verb} — {$name}: {$this->errorText($analysis)} (código {$analysis->error_code}). El intento quedó registrado.{$extra}"];
+        return "{$verb} — {$name}: {$analysis->errorText()} (código {$analysis->error_code}). El intento quedó registrado.{$extra}";
     }
 
-    // Mensaje para el usuario según el código de error del análisis
-    private function errorText(ImageAnalysis $analysis): string
-    {
-        return LarvasApiException::MESSAGES[$analysis->error_code] ?? 'El análisis falló.';
-    }
-
-    private function photoName(string $section, ImageAnalysis $analysis, Model $record): string
+    private function photoName(string $section, ImageAnalysis $analysis): string
     {
         return ImageAnalysis::rowLabel($section, $analysis->row_key) . ", réplica {$analysis->replica}, foto {$analysis->photo_number}";
     }

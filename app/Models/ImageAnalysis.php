@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Services\LarvasApi\LarvasApiException;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use LogicException;
 
@@ -252,12 +254,63 @@ class ImageAnalysis extends Model
         return $concentration ? "{$label} · {$concentration}" : $label;
     }
 
-    /** Clases con conteo > 0, de mayor a menor (para listados). */
-    public function detectedClasses(string $source = 'counts_by_class'): array
+    // Mensaje para el usuario según el código de error del análisis
+    public function errorText(): string
     {
-        $counts = array_filter($this->summary[$source] ?? [], fn ($n) => $n > 0);
-        arsort($counts);
+        return LarvasApiException::MESSAGES[$this->error_code] ?? 'El análisis falló.';
+    }
 
-        return $counts;
+    // ===== Panel de la planilla =====
+
+    /**
+     * Fotos de un bioensayo (todos los estados) como las muestra el panel de la planilla, en el orden de
+     * la planilla: fila, réplica y número de foto. Con $rowKey y $replica, solo las de esa réplica.
+     * $canModify: el usuario puede modificar el bioensayo (se agregan las URL para reemplazar y anular).
+     */
+    public static function forPanel(Model $bioassay, string $section, bool $canModify, ?string $rowKey = null, ?int $replica = null): Collection
+    {
+        $rowOrder = array_flip(self::SECTIONS[$section]['rows']);
+
+        return self::forBioassay($bioassay)
+            ->when($rowKey !== null, fn ($query) => $query->where('row_key', $rowKey)->where('replica', $replica))
+            ->with(['performer', 'voider', 'microscope', 'camera', 'supersededBy'])
+            ->get()
+            ->sortBy(fn ($analysis) => sprintf('%03d-%02d-%05d', $rowOrder[$analysis->row_key] ?? 999, $analysis->replica, $analysis->photo_number))
+            ->values()
+            ->map(fn ($analysis) => $analysis->toPanelArray($section, $canModify));
+    }
+
+    // Una foto para el panel: conteos, estado y su causa, equipo, analista y URL de sus acciones
+    public function toPanelArray(string $section, bool $canModify): array
+    {
+        $larvaClass = self::SECTIONS[$section]['larva_class'] ?? null;
+        $summary = $this->summary;
+        [$statusText, $statusColor] = $this->statusLabel();
+        $modifiable = $canModify && $this->canBeReplaced();
+
+        return [
+            'uuid' => $this->uuid,
+            'row_key' => (string) $this->row_key,
+            'replica' => (int) $this->replica,
+            'photo_number' => (int) $this->photo_number,
+            'status' => $this->status,
+            'status_text' => $statusText,
+            'status_color' => $statusColor,
+            'larva' => $summary && $larvaClass ? (int) ($summary['counts_by_class'][$larvaClass] ?? 0) : null,
+            'total' => $summary ? (int) ($summary['total_instances'] ?? 0) : null,
+            'border' => $summary ? (int) ($summary['border_touching_instances'] ?? 0) : null,
+            'error_code' => $this->error_code,
+            'error_message' => $this->status === self::STATUS_FAILED ? $this->errorText() : null,
+            'reason' => $this->void_reason,
+            'voided_text' => $this->voidedText(),
+            'replaced_by' => optional($this->supersededBy)->photo_number,
+            'equipment' => optional($this->microscope)->code . ' / ' . optional($this->camera)->code . ' · ' . $this->magnification,
+            'fixative' => config('larvas_api.fixatives')[$this->fixative] ?? $this->fixative,
+            'analyst' => optional($this->performer)->name,
+            'analyzed_at' => optional($this->created_at)->format('d/m/Y H:i'),
+            'url' => route("$section.analyses.show", $this),
+            'supersede_url' => $modifiable ? route("$section.analyses.supersede", $this) : null,
+            'void_url' => $modifiable ? route("$section.analyses.void", $this) : null,
+        ];
     }
 }
