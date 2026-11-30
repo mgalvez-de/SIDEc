@@ -61,11 +61,13 @@ class ImageAnalysis extends Model
     protected $casts = [
         'summary'        => 'array',
         'instances'      => 'array',
+        'candidates'     => 'array',
         'requested_um'   => 'boolean',
         'captured_at'    => 'datetime',
         'voided_at'      => 'datetime',
         'conf'           => 'float',
         'iou'            => 'float',
+        'candidate_conf' => 'float',
         'um_per_px'      => 'float',
     ];
 
@@ -143,6 +145,18 @@ class ImageAnalysis extends Model
     public function supersedes()
     {
         return $this->hasOne(self::class, 'superseded_by_id');
+    }
+
+    // Revisiones del operador, de la más antigua a la más reciente
+    public function reviews()
+    {
+        return $this->hasMany(AnalysisReview::class)->orderBy('id');
+    }
+
+    // Revisión vigente: la más reciente
+    public function currentReview()
+    {
+        return $this->hasOne(AnalysisReview::class)->latestOfMany('id');
     }
 
     // ===== Consultas =====
@@ -260,6 +274,25 @@ class ImageAnalysis extends Model
         return LarvasApiException::MESSAGES[$this->error_code] ?? 'El análisis falló.';
     }
 
+    // Clases del modelo que analizó la foto (model_info.available_classes de su respuesta)
+    public function modelClasses(): array
+    {
+        $response = json_decode((string) $this->raw_response, true);
+
+        return array_values($response['model_info']['available_classes'] ?? []);
+    }
+
+    // Larva y total según la IA (summary), o null si la foto no tiene resultado
+    public function aiCounts(?string $larvaClass): array
+    {
+        $summary = $this->summary;
+
+        return [
+            'larva' => $summary && $larvaClass ? (int) ($summary['counts_by_class'][$larvaClass] ?? 0) : null,
+            'total' => $summary ? (int) ($summary['total_instances'] ?? 0) : null,
+        ];
+    }
+
     // ===== Panel de la planilla =====
 
     /**
@@ -273,18 +306,23 @@ class ImageAnalysis extends Model
 
         return self::forBioassay($bioassay)
             ->when($rowKey !== null, fn ($query) => $query->where('row_key', $rowKey)->where('replica', $replica))
-            ->with(['performer', 'voider', 'microscope', 'camera', 'supersededBy'])
+            ->with(['performer', 'voider', 'microscope', 'camera', 'supersededBy', 'currentReview.reviewer'])
             ->get()
             ->sortBy(fn ($analysis) => sprintf('%03d-%02d-%05d', $rowOrder[$analysis->row_key] ?? 999, $analysis->replica, $analysis->photo_number))
             ->values()
             ->map(fn ($analysis) => $analysis->toPanelArray($section, $canModify));
     }
 
-    // Una foto para el panel: conteos, estado y su causa, equipo, analista y URL de sus acciones
+    /**
+     * Una foto para el panel: conteos, revisión, estado y su causa, equipo, analista y URL de sus acciones.
+     * larva y total son los vigentes (los de la revisión vigente, o los de la IA si no hay revisión);
+     * ai trae siempre los de la IA y review es null si la foto no tiene revisión.
+     */
     public function toPanelArray(string $section, bool $canModify): array
     {
-        $larvaClass = self::SECTIONS[$section]['larva_class'] ?? null;
         $summary = $this->summary;
+        $ai = $this->aiCounts(self::SECTIONS[$section]['larva_class'] ?? null);
+        $review = $this->currentReview;
         [$statusText, $statusColor] = $this->statusLabel();
         $modifiable = $canModify && $this->canBeReplaced();
 
@@ -296,8 +334,10 @@ class ImageAnalysis extends Model
             'status' => $this->status,
             'status_text' => $statusText,
             'status_color' => $statusColor,
-            'larva' => $summary && $larvaClass ? (int) ($summary['counts_by_class'][$larvaClass] ?? 0) : null,
-            'total' => $summary ? (int) ($summary['total_instances'] ?? 0) : null,
+            'larva' => $review ? $review->larva : $ai['larva'],
+            'total' => $review ? $review->total : $ai['total'],
+            'ai' => $ai,
+            'review' => $review ? $review->toPanelArray() : null,
             'border' => $summary ? (int) ($summary['border_touching_instances'] ?? 0) : null,
             'error_code' => $this->error_code,
             'error_message' => $this->status === self::STATUS_FAILED ? $this->errorText() : null,
@@ -311,6 +351,7 @@ class ImageAnalysis extends Model
             'url' => route("$section.analyses.show", $this),
             'supersede_url' => $modifiable ? route("$section.analyses.supersede", $this) : null,
             'void_url' => $modifiable ? route("$section.analyses.void", $this) : null,
+            'review_url' => $canModify && $this->status === self::STATUS_COMPLETED ? route("$section.analyses.review", $this) : null,
         ];
     }
 }

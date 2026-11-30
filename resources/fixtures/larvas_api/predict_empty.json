@@ -1,6 +1,6 @@
 {
     "status": "success",
-    "api_version": "0.3.0",
+    "api_version": "0.4.0",
     "request_id": "0000000000000000000000000051de03",
     "timestamp_utc": "2026-11-12T15:00:00.000000Z",
     "model_info": {
@@ -19,7 +19,8 @@
         "conf": 0.8,
         "iou": 0.5,
         "imgsz": 640,
-        "um_per_px": null
+        "um_per_px": null,
+        "candidate_conf": 0.5
     },
     "image_metadata": {
         "width": 1280,
@@ -41,5 +42,6 @@
         }
     },
     "instances": [],
+    "candidates": [],
     "annotated_image_base64": null
 }

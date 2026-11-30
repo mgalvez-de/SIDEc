@@ -17,7 +17,7 @@ interface LarvasApiClient
     public function modelInfo(): array;
 
     /**
-     * POST /api/v1/predict con include_polygons=true y return_image=false.
+     * POST /api/v1/predict con include_polygons=true, return_image=false y candidates=true.
      *
      * @param  string      $path          ruta absoluta del archivo de imagen
      * @param  string      $filename      nombre original (solo informativo)

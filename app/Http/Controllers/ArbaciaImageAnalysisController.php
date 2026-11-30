@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AnalysisReview;
+use App\Models\AnalysisReviewItem;
 use App\Models\ImageAnalysis;
 use App\Models\OpticalConfiguration;
+use App\Services\AnalysisReviewer;
 use App\Services\ArbaciaReplicaCounts;
 use App\Services\LarvasApi\LarvasApiClient;
 use App\Services\LarvasApi\LarvasApiException;
@@ -24,7 +27,9 @@ use Illuminate\Validation\ValidationException;
  * borra nada: la anterior queda "superseded" con su motivo. Después de cada cambio, la réplica se
  * recalcula con sus fotos vigentes y el resultado se escribe en la planilla (ArbaciaReplicaCounts).
  * Una réplica acepta fotos hasta llegar a config('larvas_api.replica_target') individuos.
- * Subir, reemplazar y anular responden JSON al panel de la planilla, con la réplica y sus fotos al día.
+ * El operador puede revisar el resultado de la IA de una foto vigente (AnalysisReviewer): la revisión se
+ * guarda aparte y, desde ese momento, la foto aporta a la réplica el conteo revisado.
+ * Subir, reemplazar, anular y revisar responden JSON al panel de la planilla, con la réplica y sus fotos al día.
  */
 class ArbaciaImageAnalysisController extends Controller
 {
@@ -34,10 +39,14 @@ class ArbaciaImageAnalysisController extends Controller
     /** @var ArbaciaReplicaCounts */
     private $counts;
 
-    public function __construct(LarvasApiClient $client, ArbaciaReplicaCounts $counts)
+    /** @var AnalysisReviewer */
+    private $reviewer;
+
+    public function __construct(LarvasApiClient $client, ArbaciaReplicaCounts $counts, AnalysisReviewer $reviewer)
     {
         $this->client = $client;
         $this->counts = $counts;
+        $this->reviewer = $reviewer;
     }
 
     // Subir y analizar una foto de una réplica. El panel envía las fotos de a una y espera JSON.
@@ -189,6 +198,95 @@ class ArbaciaImageAnalysisController extends Controller
         $message = 'Foto anulada: ' . $this->photoName($section, $analysis) . '. Queda registrada con su motivo.';
 
         return $this->jsonResult($section, $record, $analysis->fresh(), $totals, $message, null, 200);
+    }
+
+    /**
+     * Revisar el resultado de la IA de una foto vigente. Recibe JSON con reason e items (el conjunto
+     * completo de decisiones; vacío = revisión sin cambios). La revisión nueva reemplaza a la anterior.
+     */
+    public function review(Request $request, ImageAnalysis $analysis)
+    {
+        $section = $this->section($request);
+        $this->ensureBelongs($analysis, $section);
+        $record = $this->bioassay($section, $analysis->analyzable_id);
+        $this->authorize('update', $record);
+
+        if ($analysis->status !== ImageAnalysis::STATUS_COMPLETED) {
+            return $this->notReviewable($section, $record, $analysis);
+        }
+
+        $data = $request->validate([
+            'reason' => ['nullable', 'string', 'min:5', 'max:1000', 'required_with:items.0'],
+            'items' => ['present', 'array'],
+            'items.*' => ['array'],
+            'items.*.action' => ['required', Rule::in(AnalysisReviewItem::ACTIONS)],
+            'items.*.instance_id' => ['nullable', 'integer', 'min:1', 'required_unless:items.*.action,' . AnalysisReviewItem::ADD],
+            'items.*.to_label' => ['nullable', 'string', 'max:50', 'required_unless:items.*.action,' . AnalysisReviewItem::DISCARD],
+            'items.*.x' => ['nullable', 'numeric', 'required_if:items.*.action,' . AnalysisReviewItem::ADD],
+            'items.*.y' => ['nullable', 'numeric', 'required_if:items.*.action,' . AnalysisReviewItem::ADD],
+        ], [
+            'reason.required_with' => 'El motivo es obligatorio cuando la revisión tiene decisiones.',
+            'items.present' => 'Falta la lista de decisiones (items). En una revisión sin cambios, envíala vacía.',
+            'items.*.instance_id.required_unless' => 'Falta el instance_id de la detección o la candidata.',
+            'items.*.to_label.required_unless' => 'Falta la clase decidida (to_label).',
+            'items.*.x.required_if' => 'Un individuo agregado necesita su punto (x, y).',
+            'items.*.y.required_if' => 'Un individuo agregado necesita su punto (x, y).',
+        ], [
+            'reason' => 'motivo',
+            'items' => 'decisiones',
+            'items.*.action' => 'acción',
+            'items.*.instance_id' => 'instance_id',
+            'items.*.to_label' => 'clase',
+        ]);
+
+        $larvaClass = ImageAnalysis::SECTIONS[$section]['larva_class'] ?? null;
+        $evaluated = $this->reviewer->evaluate($analysis, $larvaClass, $data['items']);
+
+        $review = $this->reviewer->record($analysis, auth()->id(), $data['reason'] ?? null, $evaluated);
+        if (! $review) {
+            return $this->notReviewable($section, $record, $analysis); // anulada o reemplazada en paralelo
+        }
+
+        $totals = $this->counts->applyToSheet($record);
+        $analysis = $analysis->fresh();
+        $ai = $analysis->aiCounts($larvaClass);
+        $message = ($review->decision_count ? 'Revisión registrada' : 'Revisión sin cambios registrada') . ': '
+            . $this->photoName($section, $analysis) . ". Conteo revisado: {$this->countText($review->larva, $review->total)}"
+            . " (IA: {$this->countText($ai['larva'], $ai['total'])}).";
+
+        return response()->json([
+            'message' => $message,
+            'review' => $this->reviewDetail($review, $analysis, $ai),
+            'analysis' => $analysis->toPanelArray($section, true),
+        ] + $this->replicaState($section, $record, $analysis, $totals), 201);
+    }
+
+    /**
+     * Estado del análisis de imágenes del bioensayo: los totales de todas las réplicas y cuántas fotos
+     * vigentes no tienen revisión. Con row_key y replica, también las fotos de esa réplica.
+     */
+    public function state(Request $request, $bioassay)
+    {
+        $section = $this->section($request);
+        $record = $this->bioassay($section, $bioassay);
+        $config = ImageAnalysis::SECTIONS[$section];
+
+        $data = $request->validate([
+            'row_key' => ['nullable', 'required_with:replica', Rule::in($config['rows'])],
+            'replica' => ['nullable', 'required_with:row_key', 'integer', 'between:1,' . $config['replicas']],
+        ], [], ['row_key' => 'fila', 'replica' => 'réplica']);
+
+        $response = [
+            'replicas' => (object) $this->counts->totals($record),
+            'unreviewed' => ImageAnalysis::forBioassay($record)->current()->doesntHave('reviews')->count(),
+        ];
+
+        if (isset($data['row_key'])) {
+            $canModify = $request->user()->can('update', $record);
+            $response['photos'] = ImageAnalysis::forPanel($record, $section, $canModify, $data['row_key'], (int) $data['replica'])->all();
+        }
+
+        return response()->json($response);
     }
 
     // ===================================================================
@@ -398,6 +496,37 @@ class ArbaciaImageAnalysisController extends Controller
 
         return response()->json(['message' => $message]
             + $this->replicaState($section, $record, $analysis, $this->counts->totals($record)), 409);
+    }
+
+    // 409 al revisar: solo se revisan fotos vigentes con resultado de la IA
+    private function notReviewable(string $section, Model $record, ImageAnalysis $analysis)
+    {
+        $analysis->refresh();
+        if ($analysis->status === ImageAnalysis::STATUS_SUPERSEDED) {
+            return $this->alreadyReplaced($section, $record, $analysis);
+        }
+
+        $message = "No se puede revisar la foto {$analysis->photo_number}: su análisis falló y no tiene resultado de la IA. Reemplázala por otra foto.";
+
+        return response()->json(['message' => $message]
+            + $this->replicaState($section, $record, $analysis, $this->counts->totals($record)), 409);
+    }
+
+    // La revisión creada: quién, cuándo, motivo, decisiones y los conteos de la IA y revisado
+    private function reviewDetail(AnalysisReview $review, ImageAnalysis $analysis, array $ai): array
+    {
+        return $review->toPanelArray() + [
+            'reason' => $review->reason,
+            'replaces_review_id' => $review->replaces_review_id,
+            'ai' => $ai + ['counts_by_class' => $analysis->summary['counts_by_class'] ?? []],
+            'reviewed' => ['larva' => $review->larva, 'total' => $review->total, 'counts_by_class' => $review->counts_by_class],
+            'items' => $review->items->map(fn (AnalysisReviewItem $item) => $item->only(['action', 'instance_id', 'from_label', 'to_label', 'x', 'y']))->all(),
+        ];
+    }
+
+    private function countText(?int $larva, ?int $total): string
+    {
+        return $larva === null ? (string) $total : "{$larva} / {$total}";
     }
 
     /** @return array{replica: array|null, photos: array} */

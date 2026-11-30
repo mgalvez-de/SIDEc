@@ -110,10 +110,12 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::patch('arbacia-larval-stage/{arbacia_larval_stage}/validate', [ArbaciaLarvalStageController::class, 'validateBioassay'])
             ->name('arbacia-larval-stage.validate');
 
-        // Análisis de imágenes con API_larvas (solo las 2 planillas de Arbacia): subir, ver, reemplazar y anular fotos
+        // Análisis de imágenes con API_larvas (solo las 2 planillas de Arbacia): subir, ver, reemplazar, anular y revisar fotos
         foreach (array_keys(ImageAnalysis::SECTIONS) as $section) {
             Route::post("$section/{bioassay}/analisis", [ArbaciaImageAnalysisController::class, 'store'])
                 ->where('bioassay', '[0-9]+')->name("$section.analyses.store")->defaults('tipo', $section);
+            Route::get("$section/{bioassay}/analisis/estado", [ArbaciaImageAnalysisController::class, 'state'])
+                ->where('bioassay', '[0-9]+')->name("$section.analyses.state")->defaults('tipo', $section);
             Route::get("$section/analisis/{analysis}", [ArbaciaImageAnalysisController::class, 'show'])
                 ->name("$section.analyses.show")->defaults('tipo', $section);
             Route::get("$section/analisis/{analysis}/imagen", [ArbaciaImageAnalysisController::class, 'image'])
@@ -122,6 +124,8 @@ Route::middleware(['auth', 'active'])->group(function () {
                 ->name("$section.analyses.supersede")->defaults('tipo', $section);
             Route::patch("$section/analisis/{analysis}/anular", [ArbaciaImageAnalysisController::class, 'void'])
                 ->name("$section.analyses.void")->defaults('tipo', $section);
+            Route::post("$section/analisis/{analysis}/revision", [ArbaciaImageAnalysisController::class, 'review'])
+                ->name("$section.analyses.review")->defaults('tipo', $section);
         }
     });
 });

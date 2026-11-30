@@ -71,15 +71,35 @@ class PredictResult
             throw $fail('Tipos inválidos en instances, summary o model_info.');
         }
 
+        // candidates: solo desde la API 0.4.0 y cuando se piden; si falta o es null, la foto no tiene candidatas
+        $candidates = $data['candidates'] ?? null;
+        if ($candidates !== null && ! is_array($candidates)) {
+            throw $fail('candidates no es una lista.');
+        }
+
         $classes = array_values($data['model_info']['available_classes']);
-        foreach ($data['instances'] as $instance) {
-            foreach (['instance_id', 'class_id', 'label', 'confidence', 'touching_border', 'bbox_xyxy', 'morphometry'] as $key) {
-                if (! is_array($instance) || ! array_key_exists($key, $instance)) {
-                    throw $fail("Una instancia no tiene \"$key\".");
+        $ids = [];
+        foreach (['instancia' => $data['instances'], 'candidata' => $candidates ?? []] as $kind => $list) {
+            foreach ($list as $instance) {
+                foreach (['instance_id', 'class_id', 'label', 'confidence', 'touching_border', 'bbox_xyxy', 'morphometry'] as $key) {
+                    if (! is_array($instance) || ! array_key_exists($key, $instance)) {
+                        throw $fail("Una $kind no tiene \"$key\".");
+                    }
                 }
+                if (! in_array($instance['label'], $classes, true)) {
+                    throw $fail("La etiqueta \"{$instance['label']}\" de una $kind no está en available_classes.");
+                }
+                if (isset($ids[$instance['instance_id']])) {
+                    throw $fail("El instance_id {$instance['instance_id']} está repetido en instances o candidates.");
+                }
+                $ids[$instance['instance_id']] = true;
             }
-            if (! in_array($instance['label'], $classes, true)) {
-                throw $fail("La etiqueta \"{$instance['label']}\" no está en available_classes.");
+        }
+
+        $conf = $data['params']['conf'] ?? null;
+        foreach ($candidates ?? [] as $candidate) {
+            if ($conf !== null && $candidate['confidence'] > $conf) {
+                throw $fail("La candidata {$candidate['instance_id']} supera la confianza mínima de las detecciones (conf).");
             }
         }
 
@@ -110,12 +130,14 @@ class PredictResult
             'model_sha256'      => $d['model_info']['model_sha256'],
             'conf'              => $d['params']['conf'] ?? null,
             'iou'               => $d['params']['iou'] ?? null,
+            'candidate_conf'    => $d['params']['candidate_conf'] ?? null,
             'api_imgsz'         => $d['params']['imgsz'] ?? null,
             'api_timestamp_utc' => $d['timestamp_utc'],
             'inference_time_ms' => $d['inference_time_ms'],
             'round_trip_ms'     => round($this->roundTripMs, 1),
             'summary'           => $d['summary'],
             'instances'         => $d['instances'],
+            'candidates'        => $d['candidates'] ?? null,
             'raw_response'      => $this->rawBody,
             'response_sha256'   => hash('sha256', $this->rawBody),
         ];

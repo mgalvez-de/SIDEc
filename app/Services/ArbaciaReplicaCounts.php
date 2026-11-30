@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\DB;
  * Conteos por réplica a partir de las fotos analizadas con API_larvas, y su copia a la planilla.
  *
  * Una réplica es la suma de sus fotos vigentes: larva = conteo de la clase larva_class de la planilla
- * (ImageAnalysis::SECTIONS) y total = todas las instancias, incluidas las que tocan el borde.
+ * (ImageAnalysis::SECTIONS) y total = todas las instancias, incluidas las que tocan el borde. Una foto con
+ * revisión del operador aporta la larva y el total de su revisión vigente; una sin revisión, los de la IA.
  * Todo se calcula desde los análisis vigentes; no hay contadores que mantener.
  * Solo aplica a las planillas que definen larva_class (hoy, Estado Larval).
  */
@@ -26,7 +27,9 @@ class ArbaciaReplicaCounts
     /**
      * Réplicas con fotos vigentes, por "fila|réplica".
      *
-     * @return array<string, array{row_key: string, replica: int, larva: int, total: int, percent: float|null, photos: int, target: int, complete: bool}>
+     * photos: fotos vigentes; reviewed: cuántas de ellas tienen revisión.
+     *
+     * @return array<string, array{row_key: string, replica: int, larva: int, total: int, percent: float|null, photos: int, reviewed: int, target: int, complete: bool}>
      */
     public function totals(Model $bioassay): array
     {
@@ -36,12 +39,16 @@ class ArbaciaReplicaCounts
         }
 
         $totals = [];
-        foreach (ImageAnalysis::forBioassay($bioassay)->current()->get(['row_key', 'replica', 'summary']) as $analysis) {
+        $analyses = ImageAnalysis::forBioassay($bioassay)->current()->with('currentReview')->get(['id', 'row_key', 'replica', 'summary']);
+        foreach ($analyses as $analysis) {
             $key = "{$analysis->row_key}|{$analysis->replica}";
             $totals[$key] = $totals[$key] ?? $this->emptyReplica((string) $analysis->row_key, (int) $analysis->replica);
-            $totals[$key]['larva'] += (int) ($analysis->summary['counts_by_class'][$config['larva_class']] ?? 0);
-            $totals[$key]['total'] += (int) ($analysis->summary['total_instances'] ?? 0);
+            $review = $analysis->currentReview;
+            $counts = $review ? ['larva' => $review->larva, 'total' => $review->total] : $analysis->aiCounts($config['larva_class']);
+            $totals[$key]['larva'] += (int) $counts['larva'];
+            $totals[$key]['total'] += (int) $counts['total'];
             $totals[$key]['photos']++;
+            $totals[$key]['reviewed'] += $review ? 1 : 0;
         }
 
         foreach ($totals as $key => $replica) {
@@ -137,7 +144,7 @@ class ArbaciaReplicaCounts
     {
         return [
             'row_key' => $rowKey, 'replica' => $replica, 'larva' => 0, 'total' => 0, 'percent' => null,
-            'photos' => 0, 'target' => $this->target(), 'complete' => false,
+            'photos' => 0, 'reviewed' => 0, 'target' => $this->target(), 'complete' => false,
         ];
     }
 

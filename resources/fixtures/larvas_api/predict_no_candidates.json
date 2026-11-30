@@ -1,0 +1,182 @@
+{
+    "status": "success",
+    "api_version": "0.3.0",
+    "request_id": "0000000000000000000000000051de04",
+    "timestamp_utc": "2026-11-12T15:00:00.000000Z",
+    "model_info": {
+        "model_file": "larvas_v1_yolo11n_seg_640.onnx",
+        "model_sha256": "7e04090e5bfaba158bd9f5a2a01c0ae0981a029dc6c5fcae09306c8b4a3ac3c7",
+        "architecture": "yolo11n-seg",
+        "runtime": "onnxruntime-cpu",
+        "input_size": 640,
+        "num_classes": 2,
+        "available_classes": [
+            "pluteus",
+            "otro"
+        ]
+    },
+    "params": {
+        "conf": 0.8,
+        "iou": 0.5,
+        "imgsz": 640,
+        "um_per_px": null
+    },
+    "image_metadata": {
+        "width": 1280,
+        "height": 1024,
+        "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "inference_time_ms": 412.7,
+    "summary": {
+        "total_instances": 2,
+        "complete_instances": 2,
+        "border_touching_instances": 0,
+        "counts_by_class": {
+            "pluteus": 1,
+            "otro": 1
+        },
+        "complete_counts_by_class": {
+            "pluteus": 1,
+            "otro": 1
+        }
+    },
+    "instances": [
+        {
+            "instance_id": 1,
+            "class_id": 0,
+            "label": "pluteus",
+            "confidence": 0.9801,
+            "touching_border": false,
+            "bbox_xyxy": [
+                92.15,
+                126.05,
+                202.02,
+                230.42
+            ],
+            "bbox_xywhn": [
+                0.11491,
+                0.174058,
+                0.085836,
+                0.101924
+            ],
+            "polygon_xy": [
+                [
+                    173.59,
+                    126.05
+                ],
+                [
+                    178.1,
+                    165.97
+                ],
+                [
+                    202.02,
+                    228.74
+                ],
+                [
+                    191.87,
+                    230.42
+                ],
+                [
+                    168.43,
+                    189.46
+                ],
+                [
+                    152.52,
+                    194.17
+                ],
+                [
+                    142.06,
+                    181.3
+                ],
+                [
+                    99.58,
+                    201.87
+                ],
+                [
+                    92.15,
+                    194.76
+                ],
+                [
+                    147.34,
+                    156.45
+                ]
+            ],
+            "morphometry": {
+                "area_px": 3100.04,
+                "relative_area_pct": 0.2365,
+                "perimeter_px": 362.84,
+                "ap_ratio": 8.5439,
+                "circularity": 0.2959,
+                "solidity": 0.5492,
+                "aspect_ratio": 1.0527,
+                "major_axis_px": 109.87,
+                "minor_axis_px": 104.37,
+                "area_um2": null,
+                "perimeter_um": null,
+                "major_axis_um": null,
+                "minor_axis_um": null
+            }
+        },
+        {
+            "instance_id": 2,
+            "class_id": 1,
+            "label": "otro",
+            "confidence": 0.8894,
+            "touching_border": false,
+            "bbox_xyxy": [
+                1048.68,
+                391.68,
+                1111.32,
+                448.32
+            ],
+            "bbox_xywhn": [
+                0.84375,
+                0.410156,
+                0.048937,
+                0.055313
+            ],
+            "polygon_xy": [
+                [
+                    1111.32,
+                    433.24
+                ],
+                [
+                    1086.48,
+                    448.32
+                ],
+                [
+                    1055.17,
+                    435.08
+                ],
+                [
+                    1048.68,
+                    406.76
+                ],
+                [
+                    1073.52,
+                    391.68
+                ],
+                [
+                    1104.83,
+                    404.92
+                ]
+            ],
+            "morphometry": {
+                "area_px": 2403.15,
+                "relative_area_pct": 0.1833,
+                "perimeter_px": 184.22,
+                "ap_ratio": 13.0453,
+                "circularity": 0.8899,
+                "solidity": 1.0,
+                "aspect_ratio": 1.25,
+                "major_axis_px": 68.0,
+                "minor_axis_px": 54.4,
+                "area_um2": null,
+                "perimeter_um": null,
+                "major_axis_um": null,
+                "minor_axis_um": null
+            }
+        }
+    ],
+    "annotated_image_base64": null
+}

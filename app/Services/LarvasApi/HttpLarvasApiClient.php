@@ -32,7 +32,8 @@ class HttpLarvasApiClient implements LarvasApiClient
 
     public function predict(string $path, string $filename, string $localSha256, ?float $umPerPx = null): PredictResult
     {
-        $query = ['include_polygons' => 'true', 'return_image' => 'false'];
+        // candidates=true: la API agrega las candidatas para la revisión del operador (con su candidate_conf por defecto)
+        $query = ['include_polygons' => 'true', 'return_image' => 'false', 'candidates' => 'true'];
         if ($umPerPx !== null) {
             $query['um_per_px'] = $umPerPx;
         }
