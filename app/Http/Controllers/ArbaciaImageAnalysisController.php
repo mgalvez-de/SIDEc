@@ -76,7 +76,10 @@ class ArbaciaImageAnalysisController extends Controller
         return $this->jsonResult($section, $record, $analysis, $totals, $this->resultMessage($section, $analysis, 'Foto analizada'), $warning, 201);
     }
 
-    // Detalle del análisis: conteos, trazabilidad, polígonos y respuesta cruda
+    /**
+     * Detalle del análisis: conteos, trazabilidad, polígonos, respuesta cruda y revisión del operador.
+     * La revisión se edita aquí si la foto la admite (review_url de toPanelArray); si no, se muestra en solo lectura.
+     */
     public function show(Request $request, ImageAnalysis $analysis)
     {
         $section = $this->section($request);
@@ -84,8 +87,10 @@ class ArbaciaImageAnalysisController extends Controller
 
         $record = $analysis->analyzable;
         $chain = $this->replacementChain($analysis);
+        $panel = $analysis->toPanelArray($section, $record && $request->user()->can('update', $record));
+        $reviews = $analysis->reviews()->with(['reviewer', 'items'])->get()->reverse()->values(); // la más reciente primero
 
-        return view('bioassays.arbacia.analyses.show', compact('analysis', 'section', 'record', 'chain'));
+        return view('bioassays.arbacia.analyses.show', compact('analysis', 'section', 'record', 'chain', 'panel', 'reviews'));
     }
 
     // La fotografía original, desde el disco privado, verificando que no haya cambiado

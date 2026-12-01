@@ -624,4 +624,158 @@ class ArbaciaAnalysisReviewTest extends TestCase
             ->assertJsonPath('photos.0.review_url', null)
             ->assertJsonPath('photos.0.void_url', null);
     }
+
+    // ===== Página de detalle =====
+
+    // Datos que la página entrega al visor y a la revisión (<script id="analysisData">)
+    private function pageData($response): array
+    {
+        $this->assertSame(1, preg_match('#<script type="application/json" id="analysisData">(.*?)</script>#s', $response->getContent(), $match));
+
+        return json_decode($match[1], true);
+    }
+
+    private function showPage($user, ImageAnalysis $analysis)
+    {
+        return $this->actingAs($user)->get(route('arbacia-larval-stage.analyses.show', $analysis))->assertOk();
+    }
+
+    public function test_detail_page_with_candidates_opens_in_review_mode()
+    {
+        $analist = $this->userWithRole('Analist');
+        $analysis = $this->upload($analist, $this->larval());
+
+        $response = $this->showPage($analist, $analysis)
+            ->assertSee('id="an_add"', false)
+            ->assertSee('id="rv_save"', false)
+            ->assertSee('id="rv_nochange"', false)
+            ->assertSee('id="an_filter_candidates"', false)
+            ->assertSee('Candidatas (3)')
+            ->assertSee('Esta foto no tiene revisiones.')
+            ->assertSee('js/arbacia-analysis-review.js', false);
+        $data = $this->pageData($response);
+
+        $this->assertSame(route('arbacia-larval-stage.analyses.review', $analysis), $data['reviewUrl']);
+        $this->assertSame(route('arbacia-larval-stage.analyses.image', $analysis), $data['imageUrl']);
+        $this->assertSame([640, 512, ['pluteus', 'otro'], 'pluteus'], [$data['width'], $data['height'], $data['classes'], $data['larvaClass']]);
+        $this->assertCount(29, $data['instances']);
+        $this->assertSame([30, 31, 32], array_column($data['candidates'], 'instance_id'));
+        $this->assertSame([[], []], [$data['items'], $data['reviews']]);
+        $this->assertSame([['larva' => 13, 'total' => 29], ['larva' => 13, 'total' => 29]], [$data['ai'], $data['current']]);
+    }
+
+    public function test_detail_page_without_candidates()
+    {
+        $analist = $this->userWithRole('Analist');
+        $this->fixture = 'predict_no_candidates';
+        $analysis = $this->upload($analist, $this->larval());
+
+        $response = $this->showPage($analist, $analysis)
+            ->assertDontSee('id="an_filter_candidates"', false)
+            ->assertSee('id="rv_save"', false);
+        $data = $this->pageData($response);
+
+        $this->assertSame([], $data['candidates']);
+        $this->assertCount(2, $data['instances']);
+        $this->assertNotNull($data['reviewUrl']);
+    }
+
+    public function test_detail_page_starts_from_the_current_review_and_lists_the_history()
+    {
+        $analist = $this->userWithRole('Analist');
+        $supervisor = $this->userWithRole('Supervisor');
+        $analysis = $this->upload($analist, $this->larval());
+        $this->review($analist, $analysis, [['action' => 'discard', 'instance_id' => 1]], 'Primera <b>revisión</b>')->assertCreated();
+        $this->review($supervisor, $analysis, [
+            ['action' => 'reclassify', 'instance_id' => 13, 'to_label' => 'pluteus'],
+            ['action' => 'accept_candidate', 'instance_id' => 31, 'to_label' => 'otro'],
+            ['action' => 'add', 'to_label' => 'pluteus', 'x' => 10.5, 'y' => 20],
+        ], 'Segunda revisión')->assertCreated();
+        [$first, $second] = AnalysisReview::orderBy('id')->get()->all();
+
+        $response = $this->showPage($analist, $analysis);
+        $data = $this->pageData($response);
+
+        // Parte de las decisiones de la revisión vigente (la segunda), no de la primera
+        $this->assertSame([
+            ['action' => 'reclassify', 'instance_id' => 13, 'from_label' => 'otro', 'to_label' => 'pluteus', 'x' => null, 'y' => null],
+            ['action' => 'accept_candidate', 'instance_id' => 31, 'from_label' => 'otro', 'to_label' => 'otro', 'x' => null, 'y' => null],
+            ['action' => 'add', 'instance_id' => null, 'from_label' => null, 'to_label' => 'pluteus', 'x' => 10.5, 'y' => 20],
+        ], $data['items']);
+        $this->assertSame(['larva' => 15, 'total' => 31], $data['current']);
+        $this->assertSame(['larva' => 13, 'total' => 29], $data['ai']);
+
+        // Historial, de la más reciente a la más antigua
+        $this->assertSame([
+            ['id' => $second->id, 'reviewer' => $supervisor->name, 'reviewed_at' => $second->created_at->format('d/m/Y H:i'),
+             'changes' => 3, 'larva' => 15, 'total' => 31, 'reason' => 'Segunda revisión'],
+            ['id' => $first->id, 'reviewer' => $analist->name, 'reviewed_at' => $first->created_at->format('d/m/Y H:i'),
+             'changes' => 1, 'larva' => 12, 'total' => 28, 'reason' => 'Primera <b>revisión</b>'],
+        ], $data['reviews']);
+
+        // El motivo va solo dentro del JSON y escapado (el script lo inserta con textContent)
+        $response->assertDontSee('Primera <b>revisión</b>', false);
+    }
+
+    public function test_detail_page_is_read_only_when_the_bioassay_is_validated()
+    {
+        $analist = $this->userWithRole('Analist');
+        $bioassay = $this->larval();
+        $analysis = $this->upload($analist, $bioassay);
+        $this->review($analist, $analysis, [['action' => 'discard', 'instance_id' => 1]])->assertCreated();
+        $bioassay->update(['validated_by' => $this->userWithRole('Manager')->id, 'validated_at' => now()]);
+
+        $response = $this->showPage($analist, $analysis)
+            ->assertSee('Bioensayo validado: la revisión queda en solo lectura.')
+            ->assertDontSee('id="an_add"', false)
+            ->assertDontSee('id="rv_save"', false)
+            ->assertDontSee('id="rv_reason"', false);
+        $data = $this->pageData($response);
+
+        $this->assertNull($data['reviewUrl']);
+        $this->assertSame('discard', $data['items'][0]['action']); // la revisión vigente se ve igual
+        $this->assertCount(1, $data['reviews']);
+    }
+
+    public function test_detail_page_of_a_replaced_photo_is_read_only_and_keeps_its_review()
+    {
+        $analist = $this->userWithRole('Analist');
+        $bioassay = $this->larval();
+        $analysis = $this->upload($analist, $bioassay);
+        $this->review($analist, $analysis, [['action' => 'discard', 'instance_id' => 1]])->assertCreated();
+        $this->actingAs($analist)->post(route('arbacia-larval-stage.analyses.supersede', $analysis),
+            $this->fields() + ['image' => $this->photo(), 'reason' => 'Foto desenfocada'], self::JSON)->assertCreated();
+
+        $response = $this->showPage($analist, $analysis)
+            ->assertSee('Reemplazada por')
+            ->assertDontSee('id="rv_save"', false)
+            ->assertDontSee('Bioensayo validado: la revisión queda en solo lectura.');
+        $data = $this->pageData($response);
+
+        $this->assertNull($data['reviewUrl']);
+        $this->assertSame(['larva' => 12, 'total' => 28], $data['current']);
+        $this->assertCount(1, $data['reviews']);
+
+        // La foto nueva se revisa desde cero
+        $new = $this->pageData($this->showPage($analist, ImageAnalysis::latest('id')->first()));
+        $this->assertNotNull($new['reviewUrl']);
+        $this->assertSame([[], []], [$new['items'], $new['reviews']]);
+    }
+
+    public function test_panel_shows_review_state_and_the_validation_warning_is_built_from_the_totals()
+    {
+        $supervisor = $this->userWithRole('Supervisor');
+        $bioassay = $this->larval();
+        $reviewed = $this->upload($supervisor, $bioassay);
+        $this->upload($supervisor, $bioassay);
+        $this->review($supervisor, $reviewed, [], null)->assertCreated();
+
+        $this->actingAs($supervisor)->get(route('arbacia-larval-stage.edit', $bioassay))
+            ->assertOk()
+            ->assertSee('1 de 2 fotos revisadas')
+            ->assertSee('id="validateBioassayForm"', false)
+            ->assertSee(json_encode(route('arbacia-larval-stage.analyses.state', $bioassay)), false)
+            ->assertSee('"reviewed":1', false)
+            ->assertSee(json_encode(route('arbacia-larval-stage.analyses.review', $reviewed)), false);
+    }
 }

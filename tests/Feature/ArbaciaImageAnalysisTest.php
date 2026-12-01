@@ -899,8 +899,8 @@ class ArbaciaImageAnalysisTest extends TestCase
             ->assertSee($analysis->image_sha256)
             ->assertSee('pluteus')
             ->assertSee('otro')
-            ->assertSee('analysisInstances', false)
-            ->assertSee(route('arbacia-larval-stage.analyses.image', $analysis), false);
+            ->assertSee('analysisData', false)
+            ->assertSee(json_encode(route('arbacia-larval-stage.analyses.image', $analysis)), false); // en el JSON del visor
 
         // El análisis de Estado Larval no se abre desde la ruta de Fecundación
         $this->actingAs($analist)->get(route('arbacia-fertilization.analyses.show', $analysis))->assertNotFound();

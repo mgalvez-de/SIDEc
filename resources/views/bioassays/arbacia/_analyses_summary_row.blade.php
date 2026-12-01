@@ -3,7 +3,7 @@
     El servidor la dibuja con sus valores; la misma fila vacía va en un <template> que el script del
     panel copia y llena cuando una réplica recibe su primera foto.
     Variables: $key ("fila|réplica"), $order, $rowKey, $replica, $label, $current (fotos vigentes),
-    $larva, $total, $target, $sheetLinked.
+    $reviewed (fotos vigentes revisadas), $larva, $total, $target, $sheetLinked.
 --}}
 @php
     $complete = $total >= $target;
@@ -20,6 +20,7 @@
                 <div class="progress-bar {{ $complete ? 'bg-success' : '' }}" style="width: {{ $width }}%;"></div>
             </div>
             <div class="text-muted js-progress-text">{{ $total }} de {{ $target }} individuos</div>
+            <div class="text-muted js-reviewed">{{ $reviewed }} de {{ $current }} {{ $current === 1 ? 'foto revisada' : 'fotos revisadas' }}</div>
         </td>
     @endif
     <td class="text-end">

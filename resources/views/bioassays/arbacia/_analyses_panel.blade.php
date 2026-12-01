@@ -7,6 +7,8 @@
     de a una), se reemplazan o se anulan, y todo se actualiza sin recargar la página. Cada réplica acepta
     fotos hasta llegar a la meta de individuos. En las planillas con larva_class, el servidor escribe los
     conteos de cada réplica en la planilla y aquí esas celdas quedan de solo lectura.
+    Cada foto vigente muestra si fue revisada por el operador; «Revisar» abre su detalle en otra pestaña y,
+    al volver a esta, el panel pide el estado al servidor y se pone al día sin recargar.
 --}}
 @php
     $panelConfig = \App\Models\ImageAnalysis::SECTIONS[$section];
@@ -72,6 +74,7 @@
                             'replica' => (int) $replica,
                             'label' => $rowLabels[$rowKey] . ' · Réplica ' . $replica,
                             'current' => $photos->where('status', \App\Models\ImageAnalysis::STATUS_COMPLETED)->count(),
+                            'reviewed' => $totals['reviewed'],
                             'larva' => $totals['larva'],
                             'total' => $totals['total'],
                         ])
@@ -80,7 +83,7 @@
             </table>
             <template id="an_summary_template">
                 @include('bioassays.arbacia._analyses_summary_row', [
-                    'key' => '', 'order' => 0, 'rowKey' => '', 'replica' => 0, 'label' => '', 'current' => 0, 'larva' => 0, 'total' => 0,
+                    'key' => '', 'order' => 0, 'rowKey' => '', 'replica' => 0, 'label' => '', 'current' => 0, 'reviewed' => 0, 'larva' => 0, 'total' => 0,
                 ])
             </template>
         </div>
@@ -256,16 +259,18 @@ document.addEventListener('DOMContentLoaded', function () {
     const rowLabels = @json($rowLabels);
     const totals = @json((object) $replicaTotals);         // "fila|réplica" → conteos de las fotos vigentes
     const photos = @json((object) $photosByReplica->toArray()); // "fila|réplica" → fotos (todos los estados)
+    const stateUrl = @json(route("$section.analyses.state", $bioassay));
 
     const offcanvas = document.getElementById('analysisOffcanvas');
     const csrf = document.querySelector('meta[name="csrf-token"]').content;
 
     const key = (row, replica) => `${row}|${replica}`;
     const photosText = (n) => n === 1 ? '1 foto' : `${n} fotos`;
+    const reviewedText = (reviewed, current) => `${reviewed} de ${current} ${current === 1 ? 'foto revisada' : 'fotos revisadas'}`;
     const number = (n) => Number(n).toLocaleString('es-CL', { maximumFractionDigits: 2 });
     const replicaLabel = (row, replica) => `${rowLabels[row]} · Réplica ${replica}`;
     const replicaOf = (row, replica) => totals[key(row, replica)]
-        || { row_key: row, replica: Number(replica), larva: 0, total: 0, percent: null, photos: 0, target, complete: false };
+        || { row_key: row, replica: Number(replica), larva: 0, total: 0, percent: null, photos: 0, reviewed: 0, target, complete: false };
 
     // Crea un elemento. Los atributos aria-*, data-* y role van con setAttribute; el resto, como propiedades.
     function el(tag, attributes = {}, ...children) {
@@ -303,19 +308,20 @@ document.addEventListener('DOMContentLoaded', function () {
         return ['larva', 'total'].map((field) => document.querySelector(`#bioassayForm input[name="${prefix}[r${replica}_${field}]"]`));
     }
 
-    // Las réplicas con fotos vigentes muestran los conteos de la IA y no se editan a mano. Si una réplica
-    // pierde sus fotos vigentes, sus celdas se vacían (como en el servidor) y vuelven a ser editables.
-    // notify: dispara 'input' para que el script de la planilla recalcule % y promedios.
+    // Las réplicas con fotos vigentes muestran los conteos de la IA (o los revisados) y no se editan a mano.
+    // Si una réplica pierde sus fotos vigentes, sus celdas se vacían (como en el servidor) y vuelven a ser
+    // editables. notify: si un valor cambió, dispara 'input' para que la planilla recalcule % y promedios.
     function syncCells(t, notify) {
         cellInputs(t.row_key, t.replica).forEach((input, index) => {
             if (!input) return;
             const field = index === 0 ? 'larva' : 'total';
             const wasCalculated = input.classList.contains('ia-cell');
+            const before = input.value;
 
             if (t.photos > 0) {
                 input.readOnly = true;
                 input.classList.add('ia-cell');
-                input.title = `Calculado por IA desde ${photosText(t.photos)}. Para cambiarlo, reemplaza o anula una foto.`;
+                input.title = `Calculado desde ${photosText(t.photos)} (IA o revisión del operador). Para cambiarlo, revisa, reemplaza o anula una foto.`;
                 input.value = t[field];
             } else {
                 input.readOnly = false;
@@ -323,7 +329,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 input.removeAttribute('title');
                 if (wasCalculated) input.value = '';
             }
-            if (notify) input.dispatchEvent(new Event('input', { bubbles: true }));
+            if (notify && input.value !== before) input.dispatchEvent(new Event('input', { bubbles: true }));
         });
     }
 
@@ -398,12 +404,15 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('an_summary_empty').classList.add('d-none');
         }
 
-        tr.querySelector('.js-current').textContent = list.filter((p) => p.status === 'completed').length;
+        tr.querySelector('.js-current').textContent = sheetLinked
+            ? replicaOf(row, replica).photos
+            : list.filter((p) => p.status === 'completed').length;
         if (sheetLinked) {
             const t = replicaOf(row, replica);
             tr.querySelector('.js-counts').textContent = `${t.larva} / ${t.total}`;
             setProgress(tr.querySelector('.js-progress'), t);
             tr.querySelector('.js-progress-text').textContent = `${t.total} de ${target} individuos`;
+            tr.querySelector('.js-reviewed').textContent = reviewedText(t.reviewed, t.photos);
         }
     }
 
@@ -439,6 +448,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         updateSummary(row, replica);
         if (isCurrent(row, replica)) render();
+        updateValidateWarning();
     }
 
     function select(row, replica) {
@@ -456,9 +466,11 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!isCurrent(row, replica)) showMessages(photoMessage, []);
         current = { row, replica };
         render();
+        if (stale.has(key(row, replica))) refresh(current); // sus fotos pudieron cambiar en otra pestaña
     }
 
-    function render() {
+    // redrawPhotos: false deja la lista de fotos como está (refresh() con un formulario abierto o sin cambios)
+    function render(redrawPhotos = true) {
         const { row, replica } = current;
         const t = replicaOf(row, replica);
 
@@ -467,11 +479,11 @@ document.addEventListener('DOMContentLoaded', function () {
             setProgress(document.getElementById('an_progress'), t);
             const percent = t.percent === null ? 'sin % de pluteus' : `${number(t.percent)} % de pluteus`;
             document.getElementById('an_progress_text').textContent =
-                `${t.total} de ${target} individuos · Larva/Total: ${t.larva} / ${t.total} · ${percent}`;
+                `${t.total} de ${target} individuos · Larva/Total: ${t.larva} / ${t.total} · ${percent} · ${reviewedText(t.reviewed, t.photos)}`;
         }
 
         if (form) renderUpload(t);
-        renderPhotos();
+        if (redrawPhotos) renderPhotos();
     }
 
     // Abrir desde un botón (celda o resumen) con el panel cerrado: Bootstrap avisa qué botón lo abrió
@@ -516,7 +528,12 @@ document.addEventListener('DOMContentLoaded', function () {
         return reasons[response.status] || `Error del servidor (HTTP ${response.status}).`;
     }
 
+    // Formulario de reemplazar o anular abierto (o enviándose) en la lista de fotos
+    const actionOpen = () => offcanvas.querySelector('.an-action') !== null;
+    let photosOutdated = false; // refresh() trajo fotos nuevas pero no redibujó la lista por un formulario abierto
+
     function renderPhotos() {
+        photosOutdated = false;
         const list = photos[key(current.row, current.replica)] || [];
         const valid = list.filter((p) => p.status === 'completed');
         const others = list.filter((p) => p.status !== 'completed');
@@ -529,14 +546,27 @@ document.addEventListener('DOMContentLoaded', function () {
         document.getElementById('an_history').classList.toggle('d-none', others.length === 0);
     }
 
+    // «Sin revisar», «Revisada sin cambios» o «Revisada · N cambios» (solo fotos vigentes)
+    function reviewBadge(p) {
+        if (p.status !== 'completed') return null;
+        if (!p.review) return el('span', { className: 'badge bg-light text-dark border', textContent: 'Sin revisar' });
+        const changes = p.review.changes;
+        const text = changes === 0 ? 'Revisada sin cambios' : `Revisada · ${changes} ${changes === 1 ? 'cambio' : 'cambios'}`;
+
+        return el('span', { className: 'badge bg-info text-dark', textContent: text });
+    }
+
     function photoItem(p) {
+        const countText = (larva, total) => larva !== null ? `Larva/Total: ${larva} / ${total}` : `${total} instancias`;
+        const differs = p.ai && p.total !== null && (p.larva !== p.ai.larva || p.total !== p.ai.total);
         const counts = p.total === null ? null
-            : `${p.larva !== null ? `Larva/Total: ${p.larva} / ${p.total}` : `${p.total} instancias`} · ${p.border} en el borde`;
+            : el('div', {}, `${countText(p.larva, p.total)} · ${p.border} en el borde`,
+                differs ? el('span', { className: 'text-muted ms-1', textContent: `(IA: ${p.ai.larva !== null ? `${p.ai.larva} / ` : ''}${p.ai.total})` }) : null);
 
         const info = el('div', {},
             el('div', {}, el('strong', { textContent: `Foto ${p.photo_number}` }), ' ',
-                el('span', { className: `badge bg-${p.status_color}`, textContent: p.status_text })),
-            counts && el('div', { textContent: counts }),
+                el('span', { className: `badge bg-${p.status_color}`, textContent: p.status_text }), ' ', reviewBadge(p)),
+            counts,
             p.status === 'failed' ? el('div', { className: 'text-danger', textContent: `${p.error_message} (${p.error_code})` }) : null,
             p.voided_text ? el('div', { textContent: `${p.voided_text} · Motivo: ${p.reason}` }) : null,
             p.replaced_by ? el('div', { textContent: `→ reemplazada por la foto ${p.replaced_by}` }) : null,
@@ -544,11 +574,13 @@ document.addEventListener('DOMContentLoaded', function () {
         );
 
         const li = el('li', { className: 'list-group-item small' });
+        // «Revisar» si se puede revisar la foto; si no, «Ver». La revisión se hace en el detalle, en otra pestaña.
+        const review = !!p.review_url;
         const actions = el('div', { className: 'd-flex flex-wrap gap-1 justify-content-end align-items-start' },
             el('a', {
-                href: p.url, target: '_blank', rel: 'noopener', className: 'btn btn-sm btn-outline-primary',
-                'aria-label': `Ver la foto ${p.photo_number} (pestaña nueva)`,
-            }, el('i', { className: 'bi bi-eye me-1', 'aria-hidden': 'true' }), 'Ver'));
+                href: p.url, target: '_blank', rel: 'noopener', className: `btn btn-sm ${review ? 'btn-outline-success' : 'btn-outline-primary'}`,
+                'aria-label': `${review ? 'Revisar' : 'Ver'} la foto ${p.photo_number} (pestaña nueva)`,
+            }, el('i', { className: `bi ${review ? 'bi-check2-square' : 'bi-eye'} me-1`, 'aria-hidden': 'true' }), review ? 'Revisar' : 'Ver'));
 
         if (p.supersede_url && form) actions.append(actionButton(li, p, 'replace'));
         if (p.void_url) actions.append(actionButton(li, p, 'void'));
@@ -569,6 +601,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const open = li.querySelector('.an-action');
             if (open) open.remove();
             if (!open || open.dataset.kind !== kind) li.append(actionForm(p, kind));
+            else if (photosOutdated && !actionOpen()) renderPhotos(); // al cerrarlo se muestran las fotos al día
         });
 
         return button;
@@ -633,6 +666,81 @@ document.addEventListener('DOMContentLoaded', function () {
         photoMessage.className = `alert alert-${color} py-2 small`;
         showMessages(photoMessage, messages);
     }
+
+    // ===== Al volver a la pestaña =====
+    // Lo revisado en otra pestaña (el detalle de una foto) se ve sin recargar: se piden los totales de todas
+    // las réplicas y las fotos de la réplica abierta, y se actualizan las celdas, sus botones, el resumen y
+    // el panel. Como máximo una vez cada 2 s y nunca durante una cola de envío. Las fotos de las demás
+    // réplicas quedan marcadas para pedirlas al abrirlas. La lista de fotos de la réplica abierta solo se
+    // redibuja si sus datos cambiaron y no hay un formulario de reemplazar o anular abierto (al volver del
+    // selector de archivos la ventana recupera el foco); si lo hay, se redibuja al cerrarlo o enviarlo.
+
+    const stale = new Set();
+    let lastRefresh = 0;
+
+    // target: réplica cuyas fotos se piden ahora (al abrirla); sin target, la abierta si el panel se ve
+    async function refresh(target) {
+        if (running) return;
+        if (!target && Date.now() - lastRefresh < 2000) return;
+        lastRefresh = Date.now();
+
+        const open = target || (current && offcanvas.classList.contains('show') ? current : null);
+        const url = open ? `${stateUrl}?${new URLSearchParams({ row_key: open.row, replica: open.replica })}` : stateUrl;
+        let body = null;
+        try {
+            const response = await fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+            if (response.ok) body = await response.json();
+        } catch (error) {
+            return;
+        }
+        if (!body || running) return;
+
+        const keys = new Set(Object.keys(totals).concat(Object.keys(body.replicas)));
+        Object.keys(totals).forEach((k) => delete totals[k]);
+        Object.assign(totals, body.replicas);
+        Object.keys(photos).forEach((k) => stale.add(k));
+        const photosChanged = open !== null && JSON.stringify(photos[key(open.row, open.replica)] || []) !== JSON.stringify(body.photos);
+        if (open) {
+            photos[key(open.row, open.replica)] = body.photos;
+            stale.delete(key(open.row, open.replica));
+        }
+
+        keys.forEach((k) => {
+            const [row, replica] = k.split('|');
+            if (sheetLinked) {
+                syncCells(replicaOf(row, replica), true);
+                updateCellButton(row, Number(replica));
+            }
+            updateSummary(row, Number(replica));
+        });
+        if (open && isCurrent(open.row, open.replica)) {
+            if (photosChanged && actionOpen()) photosOutdated = true;
+            render(photosChanged && !actionOpen());
+        }
+        updateValidateWarning();
+    }
+
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(null); });
+    window.addEventListener('focus', () => refresh(null));
+
+    // ===== Aviso al validar =====
+    // Si hay fotos vigentes sin revisar, el diálogo de validación (data-confirm-text, lo lee el layout) lo
+    // dice. Revisar es opcional: no se bloquea.
+
+    const validateForm = document.getElementById('validateBioassayForm');
+    const validateText = validateForm ? (validateForm.dataset.confirmText || '') : '';
+
+    function updateValidateWarning() {
+        if (!validateForm) return;
+        const unreviewed = sheetLinked
+            ? Object.values(totals).reduce((sum, t) => sum + t.photos - t.reviewed, 0)
+            : Object.values(photos).flat().filter((p) => p.status === 'completed' && !p.review).length;
+        const warning = unreviewed === 0 ? ''
+            : `\nHay ${unreviewed} ${unreviewed === 1 ? 'foto' : 'fotos'} sin revisar. Puedes validar igual o revisarlas antes.`;
+        validateForm.dataset.confirmText = validateText + warning;
+    }
+
+    updateValidateWarning();
 
     // ===== Subida de varias fotos =====
 
