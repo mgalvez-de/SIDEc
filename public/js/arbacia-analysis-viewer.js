@@ -20,7 +20,8 @@ window.AnalysisViewer = (function () {
     const STEP = 1.25;      // factor de cada paso de zoom
     const DRAG = 4;         // px que separan un clic de un arrastre
 
-    // Color estable por clase (mismo nombre => mismo color en todas las páginas)
+    // Color estable por clase (misma clase => mismo color en todas las páginas). Recibe la clase interna
+    // (ej. 'otro'), no el nombre que se muestra, para que el color no dependa de config larvas_api.class_labels.
     function colorFor(label) {
         let hash = 0;
         for (const char of String(label)) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;

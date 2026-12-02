@@ -2,7 +2,8 @@
 
 {{--
     Detalle de un análisis de imagen (API_larvas). No depende del mapeo de clases:
-    muestra todas las clases que devolvió el modelo, sean cuales sean.
+    muestra todas las clases que devolvió el modelo, sean cuales sean. Los textos usan el nombre de
+    config('larvas_api.class_labels') ($classLabel); los atributos que lee el JavaScript, la clase interna.
 
     La segmentación se ve con zoom y desplazamiento (public/js/arbacia-analysis-viewer.js) y con las
     decisiones de la revisión vigente (public/js/arbacia-analysis-review.js). Si $panel['review_url'] no es
@@ -20,6 +21,7 @@
     $hasViewer = $analysis->summary !== null && $analysis->image_width && $analysis->image_height;
     $classes = $hasViewer ? $analysis->modelClasses() : [];
     $larvaClass = \App\Models\ImageAnalysis::SECTIONS[$section]['larva_class'] ?? null;
+    $classLabel = fn (string $class) => \App\Models\ImageAnalysis::classLabel($class);
     $reviewUrl = $panel['review_url'];
     $currentReview = $reviews->first();
     $reviewData = [
@@ -29,6 +31,7 @@
         'instances' => $instances,
         'candidates' => $candidates,
         'classes' => $classes,
+        'classLabels' => (object) \App\Models\ImageAnalysis::classLabels(),
         'larvaClass' => $larvaClass,
         'reviewUrl' => $reviewUrl,
         'items' => $currentReview
@@ -115,7 +118,7 @@
                                 <label class="form-check-label d-inline-flex align-items-center gap-1">
                                     <input type="checkbox" class="form-check-input mt-0 js-class-filter" value="{{ $label }}" checked>
                                     <span class="analysis-swatch" data-label="{{ $label }}"></span>
-                                    {{ $label }} ({{ $counts[$label] ?? 0 }})
+                                    {{ $classLabel($label) }} ({{ $counts[$label] ?? 0 }})
                                 </label>
                             @endforeach
                             @if ($candidates)
@@ -155,7 +158,7 @@
                                     <div class="btn-group btn-group-sm" role="group" aria-label="Clase del individuo agregado">
                                         @foreach ($classes as $label)
                                             <button type="button" class="btn btn-outline-secondary js-add-class" data-label="{{ $label }}"
-                                                aria-pressed="false" aria-label="Agregar como {{ $label }}">{{ ucfirst($label) }}</button>
+                                                aria-pressed="false" aria-label="Agregar como {{ $classLabel($label) }}">{{ $classLabel($label) }}</button>
                                         @endforeach
                                     </div>
                                 </div>
@@ -198,11 +201,11 @@
                             </thead>
                             <tbody>
                                 @if ($larvaClass)
-                                    <tr><th scope="row">Larva ({{ $larvaClass }})</th><td class="text-end">{{ $panel['ai']['larva'] }}</td><td class="text-end" id="rv_larva">{{ $panel['larva'] }}</td></tr>
+                                    <tr><th scope="row">Larva ({{ $classLabel($larvaClass) }})</th><td class="text-end">{{ $panel['ai']['larva'] }}</td><td class="text-end" id="rv_larva">{{ $panel['larva'] }}</td></tr>
                                 @endif
                                 <tr><th scope="row">Total</th><td class="text-end">{{ $panel['ai']['total'] }}</td><td class="text-end" id="rv_total">{{ $panel['total'] }}</td></tr>
                                 @if ($larvaClass)
-                                    <tr><th scope="row">% de {{ $larvaClass }}</th>
+                                    <tr><th scope="row">% de {{ $classLabel($larvaClass) }}</th>
                                         <td class="text-end">{{ $panel['ai']['total'] ? $num($panel['ai']['larva'] / $panel['ai']['total'] * 100, 2) . ' %' : '—' }}</td>
                                         <td class="text-end" id="rv_percent"></td></tr>
                                 @endif
@@ -254,7 +257,7 @@
                             <tbody>
                                 @foreach ($counts as $label => $count)
                                     <tr class="{{ $count ? '' : 'text-muted' }}">
-                                        <td>{{ $label }}</td>
+                                        <td>{{ $classLabel($label) }}</td>
                                         <td class="text-end">{{ $count }}</td>
                                         <td class="text-end">{{ $complete[$label] ?? 0 }}</td>
                                     </tr>
@@ -330,7 +333,7 @@
                                 @php $m = $instance['morphometry'] ?? []; @endphp
                                 <tr>
                                     <td>{{ $instance['instance_id'] }}</td>
-                                    <td>{{ $instance['label'] }}</td>
+                                    <td>{{ $classLabel($instance['label']) }}</td>
                                     <td class="text-end">{{ $num($instance['confidence'], 3) }}</td>
                                     <td>{{ $instance['touching_border'] ? 'Sí' : 'No' }}</td>
                                     <td class="text-end">{{ $num($m['area_px'] ?? null, 1) }}</td>

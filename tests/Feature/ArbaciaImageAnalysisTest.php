@@ -927,7 +927,47 @@ class ArbaciaImageAnalysisTest extends TestCase
 
         $this->assertSame(ImageAnalysis::STATUS_COMPLETED, $analysis->status);
         $this->actingAs($analist)->get(route('arbacia-larval-stage.analyses.show', $analysis))
-            ->assertOk()->assertSee('clase_a');
+            ->assertOk()->assertSee('clase_a')
+            ->assertSee('clase_a (1)')                     // filtro: sin entrada en class_labels, nombre original
+            ->assertSee('<td>clase_a</td>', false);        // tabla de conteos e instancias
+    }
+
+    public function test_detail_page_shows_the_display_name_of_each_class_and_keeps_the_internal_class_for_javascript()
+    {
+        $analist = $this->userWithRole('Analist');
+        $file = $this->photo();
+        Http::fake(['larvas.test/*' => Http::response($this->predictBody($file), 200)]);
+        $this->upload($analist, $this->larval(), $file);
+        $analysis = ImageAnalysis::sole();
+
+        $response = $this->actingAs($analist)->get(route('arbacia-larval-stage.analyses.show', $analysis))
+            ->assertOk()
+            ->assertSee('Otros estadios (16)')                       // filtro por clase
+            ->assertSee('Pluteus (13)')
+            ->assertSee('<td>Otros estadios</td>', false)            // conteos por clase e instancias
+            ->assertSee('Larva (Pluteus)')
+            ->assertSee('% de Pluteus')
+            ->assertSee('>Otros estadios</button>', false)           // «Agregar como…»
+            ->assertSee('aria-label="Agregar como Otros estadios"', false)
+            ->assertSee('value="otro"', false)                       // los atributos que lee el JavaScript no cambian
+            ->assertSee('data-label="otro"', false);
+
+        // Texto visible: sin scripts (datos del visor) ni la respuesta cruda de la API, que se muestra tal cual
+        $html = preg_replace(['#<script\b.*?</script>#is', '#<pre\b.*?</pre>#is'], '', $response->getContent());
+        $this->assertDoesNotMatchRegularExpression('/\botro\b/i', html_entity_decode(strip_tags($html)));
+
+        preg_match('#<script type="application/json" id="analysisData">(.*?)</script>#s', $response->getContent(), $match);
+        $data = json_decode($match[1], true);
+        $this->assertSame(['pluteus', 'otro'], $data['classes']);
+        $this->assertSame(['pluteus' => 'Pluteus', 'otro' => 'Otros estadios'], $data['classLabels']);
+        $this->assertSame(['otro'], array_values(array_unique(array_diff(array_column($data['instances'], 'label'), ['pluteus']))));
+    }
+
+    public function test_class_label_uses_the_config_and_falls_back_to_the_class()
+    {
+        $this->assertSame('Otros estadios', ImageAnalysis::classLabel('otro'));
+        $this->assertSame('Pluteus', ImageAnalysis::classLabel('pluteus'));
+        $this->assertSame('clase_a', ImageAnalysis::classLabel('clase_a'));
     }
 
     public function test_original_image_is_served_only_if_its_hash_still_matches()

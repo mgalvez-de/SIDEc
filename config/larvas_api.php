@@ -37,6 +37,13 @@ return [
     'mimes' => ['jpg', 'jpeg', 'png', 'bmp'],
     'max_kb' => 20480,
 
+    // Nombre que muestra la interfaz para cada clase del modelo. Solo cambia el texto: lo guardado, lo que se
+    // envía al revisar y los colores usan la clase interna. Una clase que no está aquí se muestra tal como viene.
+    'class_labels' => [
+        'pluteus' => 'Pluteus',
+        'otro'    => 'Otros estadios',
+    ],
+
     // Fijadores con que se preparan las muestras antes de fotografiarlas
     'fixatives' => [
         'lugol'     => 'Lugol',

@@ -13,6 +13,8 @@
 @php
     $panelConfig = \App\Models\ImageAnalysis::SECTIONS[$section];
     $sheetLinked = isset($panelConfig['larva_class']);
+    // Nombre que se muestra para la clase que cuenta como larva (config larvas_api.class_labels)
+    $larvaLabel = $sheetLinked ? \App\Models\ImageAnalysis::classLabel($panelConfig['larva_class']) : null;
     $replicaCounts = app(\App\Services\ArbaciaReplicaCounts::class);
     $replicaTotals = $replicaCounts->totals($bioassay);
     $target = $replicaCounts->target();
@@ -253,6 +255,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const sheetLinked = @json($sheetLinked);
+    const larvaLabel = @json($larvaLabel);
     const target = @json($target);
     const replicas = @json($panelConfig['replicas']);
     const rows = @json($panelConfig['rows']);              // orden de la planilla
@@ -477,7 +480,7 @@ document.addEventListener('DOMContentLoaded', function () {
         document.getElementById('an_title').textContent = replicaLabel(row, replica);
         if (sheetLinked) {
             setProgress(document.getElementById('an_progress'), t);
-            const percent = t.percent === null ? 'sin % de pluteus' : `${number(t.percent)} % de pluteus`;
+            const percent = t.percent === null ? `sin % de ${larvaLabel}` : `${number(t.percent)} % de ${larvaLabel}`;
             document.getElementById('an_progress_text').textContent =
                 `${t.total} de ${target} individuos · Larva/Total: ${t.larva} / ${t.total} · ${percent} · ${reviewedText(t.reviewed, t.photos)}`;
         }

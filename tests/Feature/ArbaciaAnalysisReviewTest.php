@@ -271,6 +271,31 @@ class ArbaciaAnalysisReviewTest extends TestCase
         ], $items);
     }
 
+    public function test_the_display_name_does_not_change_what_is_sent_or_stored()
+    {
+        $analist = $this->userWithRole('Analist');
+        $analysis = $this->upload($analist, $this->larval());
+
+        $this->review($analist, $analysis, [
+            ['action' => 'reclassify', 'instance_id' => 29, 'to_label' => 'otro'],
+            ['action' => 'accept_candidate', 'instance_id' => 32, 'to_label' => 'otro'],
+            ['action' => 'add', 'to_label' => 'otro', 'x' => 100.5, 'y' => 200.25],
+        ])->assertCreated();
+
+        $review = AnalysisReview::sole();
+        $this->assertSame(['otro', 'otro', 'otro'], $review->items->pluck('to_label')->all());
+        $this->assertSame(['pluteus' => 12, 'otro' => 19], $review->counts_by_class);
+
+        // El nombre que se muestra no es una clase del modelo: se rechaza como cualquier otra clase desconocida
+        $this->review($analist, $analysis, [['action' => 'add', 'to_label' => 'Otros estadios', 'x' => 200, 'y' => 200]])
+            ->assertStatus(422);
+        $this->assertSame(1, AnalysisReview::count());
+
+        // El detalle muestra «Otros estadios» y entrega al JavaScript la clase interna
+        $data = $this->pageData($this->showPage($analist, $analysis)->assertSee('Otros estadios'));
+        $this->assertSame(['otro', 'otro', 'otro'], array_column($data['items'], 'to_label'));
+    }
+
     public function invalidReviews(): array
     {
         return [

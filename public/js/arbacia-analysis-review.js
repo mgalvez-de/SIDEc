@@ -4,7 +4,7 @@
  * Dibuja sobre el visor (AnalysisViewer) las detecciones de la IA, sus candidatas y los individuos
  * agregados, con las decisiones de la revisión vigente. Si la página trae reviewUrl, el operador puede
  * revisar solo con el mouse y botones visibles (no hay atajos de teclado):
- * - clic en una detección o candidata: barra con la clase («Pluteus», «Otro»…), «Descartar» o «Ignorar»,
+ * - clic en una detección o candidata: barra con la clase («Pluteus», «Otros estadios»…), «Descartar» o «Ignorar»,
  *   «Deshacer» y «Cerrar»;
  * - «Agregar individuo»: cada clic en la imagen pone un punto de la clase elegida; un clic en un punto lo
  *   selecciona para cambiar su clase o quitarlo. No se agrega un punto dentro de una detección no descartada
@@ -13,6 +13,8 @@
  * Elegir la clase que dio la IA deja la detección sin decisión; «Ignorar» deja la candidata sin contar.
  * Los contadores aplican las mismas reglas que AnalysisReviewer::evaluate() y, al guardar, muestran los
  * del servidor. Sin reviewUrl todo queda en solo lectura (zoom, filtros y tooltip siguen disponibles).
+ * Los textos muestran el nombre de cada clase según data.classLabels (config larvas_api.class_labels);
+ * el modelo, los filtros, los colores y lo que se envía al servidor usan la clase interna.
  */
 (function () {
     const dataEl = document.getElementById('analysisData');
@@ -32,7 +34,9 @@
 
     const $ = (id) => document.getElementById(id);
     const number = (value, decimals) => Number(value).toLocaleString('es-CL', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-    const capitalize = (text) => String(text).charAt(0).toUpperCase() + String(text).slice(1);
+    // Nombre que se muestra para una clase interna; una clase sin entrada en el mapa se muestra tal como viene
+    const classLabels = data.classLabels || {};
+    const classLabel = (label) => (Object.prototype.hasOwnProperty.call(classLabels, label) ? classLabels[label] : label);
     const changesText = (n) => n === 0 ? 'sin cambios' : (n === 1 ? '1 cambio' : n + ' cambios');
 
     function el(tag, attributes, ...children) {
@@ -144,13 +148,13 @@
     function tooltipLines(key) {
         const e = elements.get(key);
         if (!e) return null;
-        if (e.kind === 'point') return ['Individuo agregado · ' + e.label, 'Posición: ' + number(e.x, 0) + ', ' + number(e.y, 0) + ' px'];
+        if (e.kind === 'point') return ['Individuo agregado · ' + classLabel(e.label), 'Posición: ' + number(e.x, 0) + ', ' + number(e.y, 0) + ' px'];
 
         const m = e.instance.morphometry || {};
         const lines = e.kind === 'candidate'
-            ? ['Candidata #' + e.id + ' · ' + e.aiLabel, 'Confianza: ' + number(e.instance.confidence * 100, 1) + ' %']
+            ? ['Candidata #' + e.id + ' · ' + classLabel(e.aiLabel), 'Confianza: ' + number(e.instance.confidence * 100, 1) + ' %']
             : [
-                '#' + e.id + ' · ' + e.aiLabel,
+                '#' + e.id + ' · ' + classLabel(e.aiLabel),
                 'Confianza: ' + number(e.instance.confidence * 100, 1) + ' %',
                 e.instance.touching_border ? 'Toca el borde' : 'Completo (no toca el borde)',
                 'Área: ' + (m.area_px != null ? number(m.area_px, 0) : '—') + ' px' + (m.area_um2 != null ? ' · ' + number(m.area_um2, 0) + ' µm²' : ''),
@@ -163,9 +167,9 @@
     }
 
     function stateText(e) {
-        if (e.kind === 'candidate') return e.label ? 'Revisión: aceptada como ' + e.label : 'Sin aceptar: no se cuenta';
+        if (e.kind === 'candidate') return e.label ? 'Revisión: aceptada como ' + classLabel(e.label) : 'Sin aceptar: no se cuenta';
         if (e.label === null) return 'Revisión: descartada';
-        return e.label !== e.aiLabel ? 'Revisión: reclasificada a ' + e.label : null;
+        return e.label !== e.aiLabel ? 'Revisión: reclasificada a ' + classLabel(e.label) : null;
     }
 
     // ===== Dibujo =====
@@ -355,11 +359,11 @@
         }
 
         const name = e.kind === 'point' ? 'el individuo agregado' : (e.kind === 'candidate' ? 'la candidata ' + e.id : 'la detección ' + e.id);
-        const title = e.kind === 'point' ? 'Individuo agregado · ' + e.label
-            : (e.kind === 'candidate' ? 'Candidata #' + e.id : 'Detección #' + e.id) + ' · IA: ' + e.aiLabel + ' (' + number(e.instance.confidence * 100, 1) + ' %)';
+        const title = e.kind === 'point' ? 'Individuo agregado · ' + classLabel(e.label)
+            : (e.kind === 'candidate' ? 'Candidata #' + e.id : 'Detección #' + e.id) + ' · IA: ' + classLabel(e.aiLabel) + ' (' + number(e.instance.confidence * 100, 1) + ' %)';
         const state = e.kind === 'point' ? null : stateText(e);
 
-        const buttons = data.classes.map((label) => barButton(capitalize(label), 'Marcar ' + name + ' como ' + label,
+        const buttons = data.classes.map((label) => barButton(classLabel(label), 'Marcar ' + name + ' como ' + classLabel(label),
             () => setLabel(e, label), { className: e.label === label ? 'btn-primary' : 'btn-outline-primary', pressed: e.label === label }));
         if (e.kind === 'detection') {
             buttons.push(barButton('Descartar', 'Descartar ' + name, () => setLabel(e, null),

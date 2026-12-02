@@ -282,6 +282,18 @@ class ImageAnalysis extends Model
         return array_values($response['model_info']['available_classes'] ?? []);
     }
 
+    // Mapa clase interna → nombre que muestra la interfaz (config larvas_api.class_labels)
+    public static function classLabels(): array
+    {
+        return (array) config('larvas_api.class_labels', []);
+    }
+
+    // Nombre que muestra la interfaz para una clase del modelo; una clase sin entrada se muestra tal como viene
+    public static function classLabel(string $class): string
+    {
+        return self::classLabels()[$class] ?? $class;
+    }
+
     // Larva y total según la IA (summary), o null si la foto no tiene resultado
     public function aiCounts(?string $larvaClass): array
     {
