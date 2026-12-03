@@ -631,9 +631,12 @@ class ArbaciaAnalysisReviewTest extends TestCase
         $this->actingAs($analist)->getJson("{$url}?row_key=control&replica=9")->assertStatus(422)->assertJsonValidationErrors('replica');
         $this->actingAs($analist)->getJson("{$url}?row_key=control")->assertStatus(422)->assertJsonValidationErrors('replica');
 
-        // Sin fotos: réplicas vacías (objeto) y 0 sin revisar
-        $this->actingAs($analist)->getJson(route('arbacia-larval-stage.analyses.state', $this->larval()))
-            ->assertOk()->assertExactJson(['replicas' => [], 'unreviewed' => 0]);
+        // Sin fotos: réplicas vacías (objeto), 0 sin revisar y los indicadores del ensayo sin análisis
+        $empty = $this->actingAs($analist)->getJson(route('arbacia-larval-stage.analyses.state', $this->larval()))->assertOk();
+        $this->assertStringContainsString('"replicas":{}', $empty->getContent());
+        $this->assertSame(['replicas', 'unreviewed', 'assay_summary'], array_keys($empty->json()));
+        $this->assertSame(0, $empty->json('unreviewed'));
+        $this->assertStringContainsString('Aún no hay análisis en este bioensayo.', $empty->json('assay_summary'));
     }
 
     public function test_state_of_a_validated_bioassay_has_no_action_urls()

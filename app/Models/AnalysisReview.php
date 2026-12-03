@@ -46,6 +46,16 @@ class AnalysisReview extends Model
         return $this->hasMany(AnalysisReviewItem::class)->orderBy('id');
     }
 
+    // Revisiones vigentes (la más reciente de cada foto) de las fotos de $analyses, una consulta de ImageAnalysis
+    public function scopeCurrentOf($query, $analyses)
+    {
+        $latest = self::query()->selectRaw('max(id)')
+            ->whereIn('image_analysis_id', (clone $analyses)->select('image_analyses.id'))
+            ->groupBy('image_analysis_id');
+
+        return $query->whereIn('id', $latest);
+    }
+
     // La revisión como la muestran el panel y la respuesta del endpoint de revisión
     public function toPanelArray(): array
     {

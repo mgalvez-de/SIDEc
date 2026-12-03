@@ -7,6 +7,7 @@ use App\Models\AnalysisReviewItem;
 use App\Models\ImageAnalysis;
 use App\Models\OpticalConfiguration;
 use App\Services\AnalysisReviewer;
+use App\Services\ArbaciaAnalysisSummary;
 use App\Services\ArbaciaReplicaCounts;
 use App\Services\LarvasApi\LarvasApiClient;
 use App\Services\LarvasApi\LarvasApiException;
@@ -30,6 +31,7 @@ use Illuminate\Validation\ValidationException;
  * El operador puede revisar el resultado de la IA de una foto vigente (AnalysisReviewer): la revisión se
  * guarda aparte y, desde ese momento, la foto aporta a la réplica el conteo revisado.
  * Subir, reemplazar, anular y revisar responden JSON al panel de la planilla, con la réplica y sus fotos al día.
+ * El estado (state) trae además los indicadores del ensayo (ArbaciaAnalysisSummary) para el modal de la planilla.
  */
 class ArbaciaImageAnalysisController extends Controller
 {
@@ -42,11 +44,15 @@ class ArbaciaImageAnalysisController extends Controller
     /** @var AnalysisReviewer */
     private $reviewer;
 
-    public function __construct(LarvasApiClient $client, ArbaciaReplicaCounts $counts, AnalysisReviewer $reviewer)
+    /** @var ArbaciaAnalysisSummary */
+    private $summary;
+
+    public function __construct(LarvasApiClient $client, ArbaciaReplicaCounts $counts, AnalysisReviewer $reviewer, ArbaciaAnalysisSummary $summary)
     {
         $this->client = $client;
         $this->counts = $counts;
         $this->reviewer = $reviewer;
+        $this->summary = $summary;
     }
 
     // Subir y analizar una foto de una réplica. El panel envía las fotos de a una y espera JSON.
@@ -267,8 +273,9 @@ class ArbaciaImageAnalysisController extends Controller
     }
 
     /**
-     * Estado del análisis de imágenes del bioensayo: los totales de todas las réplicas y cuántas fotos
-     * vigentes no tienen revisión. Con row_key y replica, también las fotos de esa réplica.
+     * Estado del análisis de imágenes del bioensayo: los totales de todas las réplicas, cuántas fotos
+     * vigentes no tienen revisión y los indicadores del ensayo ya dibujados (assay_summary, para el modal
+     * «Indicadores IA»). Con row_key y replica, también las fotos de esa réplica.
      */
     public function state(Request $request, $bioassay)
     {
@@ -284,6 +291,7 @@ class ArbaciaImageAnalysisController extends Controller
         $response = [
             'replicas' => (object) $this->counts->totals($record),
             'unreviewed' => ImageAnalysis::forBioassay($record)->current()->doesntHave('reviews')->count(),
+            'assay_summary' => $this->assaySummaryHtml($record),
         ];
 
         if (isset($data['row_key'])) {
@@ -543,6 +551,12 @@ class ArbaciaImageAnalysisController extends Controller
             'replica' => $sheetLinked ? $this->counts->replica($totals, $analysis->row_key, (int) $analysis->replica) : null,
             'photos' => ImageAnalysis::forPanel($record, $section, true, $analysis->row_key, (int) $analysis->replica)->all(),
         ];
+    }
+
+    // Indicadores del ensayo ya dibujados, para que el modal «Indicadores IA» los reemplace sin recargar
+    private function assaySummaryHtml(Model $record): string
+    {
+        return trim(view('bioassays.arbacia._analyses_assay_summary', ['assaySummary' => $this->summary->forBioassay($record)])->render());
     }
 
     private function resultMessage(string $section, ImageAnalysis $analysis, string $verb, ?string $extra = null): string

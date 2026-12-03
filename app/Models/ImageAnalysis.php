@@ -282,6 +282,15 @@ class ImageAnalysis extends Model
         return array_values($response['model_info']['available_classes'] ?? []);
     }
 
+    // Umbral de confianza de cada clase (params.class_conf_thresholds de su respuesta, desde la API 0.6.0), o []
+    public function classConfThresholds(): array
+    {
+        $response = json_decode((string) $this->raw_response, true);
+        $thresholds = $response['params']['class_conf_thresholds'] ?? null;
+
+        return is_array($thresholds) ? $thresholds : [];
+    }
+
     // Mapa clase interna → nombre que muestra la interfaz (config larvas_api.class_labels)
     public static function classLabels(): array
     {

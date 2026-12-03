@@ -297,7 +297,12 @@
                             <dt class="col-5">SHA-256 modelo</dt><dd class="col-7"><code class="text-break">{{ $analysis->model_sha256 }}</code></dd>
                             <dt class="col-5">API</dt><dd class="col-7">v{{ $analysis->api_version }} · request <code>{{ $analysis->api_request_id }}</code></dd>
                             <dt class="col-5">Hora de la API (UTC)</dt><dd class="col-7">{{ $analysis->api_timestamp_utc }}</dd>
-                            <dt class="col-5">Parámetros</dt><dd class="col-7">conf {{ $num($analysis->conf, 2) }} · iou {{ $num($analysis->iou, 2) }} · imgsz {{ $analysis->api_imgsz }}</dd>
+                            @php
+                                // Umbral por clase si la respuesta lo trae (API 0.6.0); si no, el conf único
+                                $thresholds = collect($analysis->classConfThresholds())
+                                    ->map(fn ($conf, $class) => \App\Models\ImageAnalysis::classLabel($class) . ' ' . $num($conf, 2));
+                            @endphp
+                            <dt class="col-5">Parámetros</dt><dd class="col-7">{{ $thresholds->isNotEmpty() ? 'conf por clase: ' . $thresholds->implode(', ') : 'conf ' . $num($analysis->conf, 2) }} · iou {{ $num($analysis->iou, 2) }} · imgsz {{ $analysis->api_imgsz }}</dd>
                             <dt class="col-5">Tiempos</dt><dd class="col-7">inferencia {{ $num($analysis->inference_time_ms, 1) }} ms · total {{ $num($analysis->round_trip_ms, 1) }} ms</dd>
                         @endif
                         @if ($analysis->response_sha256)

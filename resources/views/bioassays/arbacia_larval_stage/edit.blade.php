@@ -17,6 +17,7 @@
         Arbacia spatuligera - Estado Larval
     </h2>
     @include('bioassays._sheet_code', ['bioassay' => $arbacia_larval_stage])
+    @includeWhen(\App\Models\ImageAnalysis::sectionEnabled('arbacia-larval-stage'), 'bioassays.arbacia._analyses_indicators', ['bioassay' => $arbacia_larval_stage, 'section' => 'arbacia-larval-stage'])
 
     {{-- Mostrar errores de validación --}}
     @if ($errors->any())

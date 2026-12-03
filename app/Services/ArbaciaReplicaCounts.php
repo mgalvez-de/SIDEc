@@ -148,7 +148,8 @@ class ArbaciaReplicaCounts
         ];
     }
 
-    private function percent($larva, $total): ?float
+    // larva / total × 100 con 2 decimales, o null si el total no es mayor que 0
+    public function percent($larva, $total): ?float
     {
         $total = is_numeric($total) ? (float) $total : 0;
 
