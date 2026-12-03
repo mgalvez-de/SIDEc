@@ -35,6 +35,15 @@
                     ])
                 </div>
             </div>
+            {{-- Descarga de los conteos por réplica: Supervisor y Jefe de Área, si el ensayo tiene fotos vigentes --}}
+            @if (auth()->user()->hasAnyRole(\App\Models\User::ADMIN_ROLES) && \App\Models\ImageAnalysis::forBioassay($bioassay)->current()->exists())
+                <div class="modal-footer justify-content-between">
+                    <small class="text-muted">Conteos por réplica para comparar con el conteo manual (sin nombres de archivo ni datos de clientes).</small>
+                    <a href="{{ route("$section.analyses.csv", $bioassay) }}" class="btn btn-outline-success btn-sm" id="ind_csv">
+                        <i class="bi bi-filetype-csv me-1" aria-hidden="true"></i>Descargar CSV
+                    </a>
+                </div>
+            @endif
         </div>
     </div>
 </div>

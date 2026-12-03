@@ -6,9 +6,11 @@ use App\Models\AnalysisReview;
 use App\Models\AnalysisReviewItem;
 use App\Models\ImageAnalysis;
 use App\Models\OpticalConfiguration;
+use App\Models\User;
 use App\Services\AnalysisReviewer;
 use App\Services\ArbaciaAnalysisSummary;
 use App\Services\ArbaciaReplicaCounts;
+use App\Services\ArbaciaReplicaExport;
 use App\Services\LarvasApi\LarvasApiClient;
 use App\Services\LarvasApi\LarvasApiException;
 use Illuminate\Database\Eloquent\Model;
@@ -47,12 +49,16 @@ class ArbaciaImageAnalysisController extends Controller
     /** @var ArbaciaAnalysisSummary */
     private $summary;
 
-    public function __construct(LarvasApiClient $client, ArbaciaReplicaCounts $counts, AnalysisReviewer $reviewer, ArbaciaAnalysisSummary $summary)
+    /** @var ArbaciaReplicaExport */
+    private $export;
+
+    public function __construct(LarvasApiClient $client, ArbaciaReplicaCounts $counts, AnalysisReviewer $reviewer, ArbaciaAnalysisSummary $summary, ArbaciaReplicaExport $export)
     {
         $this->client = $client;
         $this->counts = $counts;
         $this->reviewer = $reviewer;
         $this->summary = $summary;
+        $this->export = $export;
     }
 
     // Subir y analizar una foto de una réplica. El panel envía las fotos de a una y espera JSON.
@@ -300,6 +306,26 @@ class ArbaciaImageAnalysisController extends Controller
         }
 
         return response()->json($response);
+    }
+
+    /**
+     * CSV con los conteos del sistema por réplica (IA y planilla), para compararlos con el conteo manual.
+     * Solo Supervisor y Jefe de Área. Sin fotos vigentes, el archivo trae solo la cabecera.
+     */
+    public function csv(Request $request, $bioassay)
+    {
+        $section = $this->section($request);
+        $record = $this->bioassay($section, $bioassay);
+        abort_unless($request->user()->hasAnyRole(User::ADMIN_ROLES), 403);
+
+        $csv = $this->export->csv($record, $section);
+
+        return response()->streamDownload(function () use ($csv) {
+            echo $csv;
+        }, $this->export->fileName($record, now()), [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Cache-Control' => 'private, no-store',
+        ]);
     }
 
     // ===================================================================

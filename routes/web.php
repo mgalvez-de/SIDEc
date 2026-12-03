@@ -116,6 +116,8 @@ Route::middleware(['auth', 'active'])->group(function () {
                 ->where('bioassay', '[0-9]+')->name("$section.analyses.store")->defaults('tipo', $section);
             Route::get("$section/{bioassay}/analisis/estado", [ArbaciaImageAnalysisController::class, 'state'])
                 ->where('bioassay', '[0-9]+')->name("$section.analyses.state")->defaults('tipo', $section);
+            Route::get("$section/{bioassay}/analisis/csv", [ArbaciaImageAnalysisController::class, 'csv'])
+                ->where('bioassay', '[0-9]+')->name("$section.analyses.csv")->defaults('tipo', $section);
             Route::get("$section/analisis/{analysis}", [ArbaciaImageAnalysisController::class, 'show'])
                 ->name("$section.analyses.show")->defaults('tipo', $section);
             Route::get("$section/analisis/{analysis}/imagen", [ArbaciaImageAnalysisController::class, 'image'])
