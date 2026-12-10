@@ -46,6 +46,21 @@ class Equipment extends Model
         return $this->hasMany(EquipmentCalibration::class);
     }
 
+    // Análisis de imágenes hechos con este equipo como microscopio o como cámara
+    public function analysesCount(): int
+    {
+        return ImageAnalysis::where('microscope_id', $this->id)->orWhere('camera_id', $this->id)->count();
+    }
+
+    // Lo usa un análisis, una configuración óptica o una calibración (como micrómetro de referencia):
+    // desde entonces su código y su tipo no cambian, para que esos registros sigan diciendo lo mismo
+    public function isInUse(): bool
+    {
+        return $this->analysesCount() > 0
+            || OpticalConfiguration::where('microscope_id', $this->id)->orWhere('camera_id', $this->id)->exists()
+            || OpticalCalibration::where('reference_equipment_id', $this->id)->exists();
+    }
+
     // "EQ-MIC-01 · Microscopio Olympus CX23"
     public function label(): string
     {

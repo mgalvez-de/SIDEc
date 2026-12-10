@@ -7,7 +7,10 @@ use App\Http\Controllers\BioassayController;
 use App\Http\Controllers\DaphniaMagnaTemplateController;
 use App\Http\Controllers\DaphniaMagnaChronicController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\EquipmentController;
 use App\Http\Controllers\IsochrysisGalbanaController;
+use App\Http\Controllers\OpticalCalibrationController;
+use App\Http\Controllers\OpticalConfigurationController;
 use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\ReceptionTemplateController;
 use App\Http\Controllers\RejectionTemplateController;
@@ -42,7 +45,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/mi-cuenta/contrasena', [PasswordController::class, 'edit'])->name('account.password');
     Route::put('/mi-cuenta/contrasena', [PasswordController::class, 'update'])->name('account.password.update');
 
-    // Receptions, Rejections y Usuarios -> Supervisor y Area Manager
+    // Receptions, Rejections, Usuarios y Equipos y calibraciones -> Supervisor y Area Manager
     Route::middleware(['role:Supervisor|Area Manager'])->group(function () {
         Route::resource('receptions', ReceptionTemplateController::class);
         Route::resource('rejections', RejectionTemplateController::class);
@@ -50,6 +53,27 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::resource('users', UserController::class)->except(['show', 'destroy']);
         Route::patch('users/{user}/toggle-active', [UserController::class, 'toggleActive'])
             ->name('users.toggle-active');
+
+        // Equipos, configuraciones ópticas y sus calibraciones: nada se borra, se da de baja con el estado
+        Route::prefix('equipos')->name('equipment.')->group(function () {
+            Route::get('', [EquipmentController::class, 'index'])->name('index');
+            Route::get('nuevo', [EquipmentController::class, 'create'])->name('create');
+            Route::post('', [EquipmentController::class, 'store'])->name('store');
+            Route::get('{equipment}/editar', [EquipmentController::class, 'edit'])->name('edit');
+            Route::put('{equipment}', [EquipmentController::class, 'update'])->name('update');
+            Route::patch('{equipment}/estado', [EquipmentController::class, 'toggleStatus'])->name('toggle-status');
+
+            Route::get('configuraciones/nueva', [OpticalConfigurationController::class, 'create'])->name('configuration-create');
+            Route::post('configuraciones', [OpticalConfigurationController::class, 'store'])->name('configuration-store');
+            Route::get('configuraciones/{configuration}/editar', [OpticalConfigurationController::class, 'edit'])->name('configuration-edit');
+            Route::put('configuraciones/{configuration}', [OpticalConfigurationController::class, 'update'])->name('configuration-update');
+            Route::patch('configuraciones/{configuration}/estado', [OpticalConfigurationController::class, 'toggleStatus'])->name('configuration-toggle-status');
+
+            Route::get('configuraciones/{configuration}/calibraciones/nueva', [OpticalCalibrationController::class, 'create'])->name('calibration-create');
+            Route::post('configuraciones/{configuration}/calibraciones', [OpticalCalibrationController::class, 'store'])->name('calibration-store');
+            Route::get('calibraciones/{calibration}/editar', [OpticalCalibrationController::class, 'edit'])->name('calibration-edit');
+            Route::put('calibraciones/{calibration}', [OpticalCalibrationController::class, 'update'])->name('calibration-update');
+        });
     });
 
     // Dashboard -> Manager, Supervisor y Area Manager (el Manager lo ve sin datos de clientes)

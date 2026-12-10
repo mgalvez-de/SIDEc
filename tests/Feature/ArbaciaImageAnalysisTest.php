@@ -994,11 +994,18 @@ class ArbaciaImageAnalysisTest extends TestCase
             ->assertSee('Análisis de imágenes (IA)')
             ->assertSee(route('arbacia-larval-stage.analyses.store', $bioassay), false);
 
+        // Sin equipos operativos: el analista debe pedirlos; el Supervisor tiene el enlace para registrarlos
         Equipment::query()->update(['status' => 'out_of_service']);
         $this->actingAs($analist)->get(route('arbacia-larval-stage.edit', $bioassay))
             ->assertOk()
-            ->assertSee('equipment:register')
+            ->assertSee('Pídeselo al Supervisor o al Jefe de Área.')
+            ->assertDontSee(route('equipment.index'), false)
             ->assertDontSee(route('arbacia-larval-stage.analyses.store', $bioassay), false);
+
+        $this->actingAs($this->userWithRole('Supervisor'))->get(route('arbacia-larval-stage.edit', $bioassay))
+            ->assertOk()
+            ->assertSee('<a href="' . route('equipment.index') . '">Equipos y calibraciones</a>', false)
+            ->assertDontSee('Pídeselo al Supervisor o al Jefe de Área.');
     }
 
     public function test_other_species_have_no_image_analysis_routes()
@@ -1091,17 +1098,5 @@ class ArbaciaImageAnalysisTest extends TestCase
         $this->actingAs($this->userWithRole('Supervisor'))->delete(route('arbacia-larval-stage.destroy', $bioassay))
             ->assertSessionHas('success');
         $this->assertNull($bioassay->fresh());
-    }
-
-    // ===== Comando de equipos =====
-
-    public function test_equipment_register_command()
-    {
-        $this->artisan('equipment:register', ['type' => 'stage_micrometer', 'code' => 'EQ-MICRO-01', 'name' => 'Micrómetro de platina', '--brand' => 'Olympus'])
-            ->assertExitCode(0);
-        $this->assertDatabaseHas('equipment', ['code' => 'EQ-MICRO-01', 'type' => 'stage_micrometer', 'brand' => 'Olympus']);
-
-        $this->artisan('equipment:register', ['type' => 'stage_micrometer', 'code' => 'EQ-MICRO-01', 'name' => 'Repetido'])->assertExitCode(1);
-        $this->artisan('equipment:register', ['type' => 'telescopio', 'code' => 'EQ-X', 'name' => 'X'])->assertExitCode(1);
     }
 }

@@ -9,6 +9,11 @@ use Illuminate\Database\Eloquent\Model;
  */
 class OpticalConfiguration extends Model
 {
+    public const STATUSES = [
+        'active'  => 'Activa',
+        'retired' => 'Retirada',
+    ];
+
     protected $fillable = [
         'code', 'microscope_id', 'camera_id', 'objective_magnification', 'adapter', 'status', 'notes',
     ];
@@ -31,6 +36,18 @@ class OpticalConfiguration extends Model
     public function calibrations()
     {
         return $this->hasMany(OpticalCalibration::class);
+    }
+
+    public function analyses()
+    {
+        return $this->hasMany(ImageAnalysis::class);
+    }
+
+    // La usa un análisis o tiene calibraciones: desde entonces su código, microscopio, cámara y aumento
+    // no cambian (si cambian, es otra configuración)
+    public function isInUse(): bool
+    {
+        return $this->analyses()->exists() || $this->calibrations()->exists();
     }
 
     // Calibración vigente en una fecha (la más reciente que la cubre), o null

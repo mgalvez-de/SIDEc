@@ -117,8 +117,12 @@
         @elseif (! $canUpload)
             <div class="alert alert-warning py-2 small">
                 <i class="bi bi-exclamation-triangle me-1"></i>
-                Para analizar fotos hay que registrar al menos un microscopio y una cámara.
-                Pídeselo al Supervisor o al Jefe de Área (comando <code>php artisan equipment:register</code>).
+                Para analizar fotos hay que registrar al menos un microscopio y una cámara operativos.
+                @if (auth()->user()->hasAnyRole(\App\Models\User::ADMIN_ROLES))
+                    Regístralos en <a href="{{ route('equipment.index') }}">Equipos y calibraciones</a>.
+                @else
+                    Pídeselo al Supervisor o al Jefe de Área.
+                @endif
             </div>
         @endif
 

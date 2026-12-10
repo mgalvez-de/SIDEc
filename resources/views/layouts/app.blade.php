@@ -402,11 +402,30 @@
                                 <i class="bi bi-x-circle me-2"></i> Rechazos
                             </a>
                         </li>
+                        {{-- Configuración: abierto (y con el ítem marcado) en las páginas de usuarios y de equipos --}}
+                        @php
+                            $inUsers = request()->is('users', 'users/*');
+                            $inEquipment = request()->is('equipos', 'equipos/*');
+                        @endphp
                         <li class="nav-item mb-1">
-                            <a href="{{ route('users.index') }}"
-                                class="nav-link {{ request()->is('users', 'users/*') ? 'active' : '' }}">
-                                <i class="bi bi-people me-2"></i> Usuarios
+                            <a href="#menuConfiguracion" class="nav-link {{ $inUsers || $inEquipment ? '' : 'collapsed' }}"
+                                data-bs-toggle="collapse" role="button" aria-controls="menuConfiguracion"
+                                aria-expanded="{{ $inUsers || $inEquipment ? 'true' : 'false' }}">
+                                <i class="bi bi-gear me-2"></i> Configuración
+                                <i class="bi bi-chevron-down ms-auto small" aria-hidden="true"></i>
                             </a>
+                            <ul id="menuConfiguracion" class="nav flex-column ps-3 mt-1 collapse {{ $inUsers || $inEquipment ? 'show' : '' }}">
+                                <li class="nav-item mb-1">
+                                    <a href="{{ route('users.index') }}" class="nav-link {{ $inUsers ? 'active' : '' }}">
+                                        <i class="bi bi-people me-2"></i> Usuarios
+                                    </a>
+                                </li>
+                                <li class="nav-item mb-1">
+                                    <a href="{{ route('equipment.index') }}" class="nav-link {{ $inEquipment ? 'active' : '' }}">
+                                        <i class="bi bi-camera me-2"></i> Equipos y calibraciones
+                                    </a>
+                                </li>
+                            </ul>
                         </li>
                     @endrole
                 </ul>

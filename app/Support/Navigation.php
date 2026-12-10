@@ -19,6 +19,7 @@ class Navigation
         'rejections'     => 'Rechazos',
         'bioassays'      => 'Bioensayos',
         'account'        => 'Cambiar mi contraseña',
+        'equipment'      => 'Equipos y calibraciones',
     ];
 
     // Prefijo de la ruta (y de la URL) => [nombre, ícono de Bootstrap Icons]

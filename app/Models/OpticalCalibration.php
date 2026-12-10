@@ -34,4 +34,10 @@ class OpticalCalibration extends Model
     {
         return $this->belongsTo(User::class, 'performed_by');
     }
+
+    // Análisis que midieron en µm con esta calibración: si hay alguno, la calibración ya no se edita
+    public function analyses()
+    {
+        return $this->hasMany(ImageAnalysis::class);
+    }
 }
