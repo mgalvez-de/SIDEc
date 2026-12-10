@@ -388,7 +388,6 @@
     .analysis-viewer svg g.is-pending polygon, .analysis-viewer svg g.is-pending rect { stroke-dasharray: 5 4; fill-opacity: .06; opacity: .75; }
     .analysis-viewer svg g.is-discarded polygon, .analysis-viewer svg g.is-discarded rect { stroke-dasharray: 3 3; fill-opacity: .1; }
     .analysis-viewer svg line.an-strike { stroke: #adb5bd; stroke-width: 2; pointer-events: none; }
-    .analysis-viewer svg circle.an-mark { stroke-width: 3; pointer-events: none; }
     .analysis-viewer svg circle.an-dot { stroke-width: 2; fill-opacity: .9; cursor: pointer; }
     .analysis-viewer svg g.is-selected polygon, .analysis-viewer svg g.is-selected rect, .analysis-viewer svg g.is-selected circle.an-dot { stroke: #ffc107 !important; stroke-width: 4; fill-opacity: .35; }
     .analysis-viewer svg g.is-error polygon, .analysis-viewer svg g.is-error rect, .analysis-viewer svg g.is-error circle.an-dot { stroke: #dc3545 !important; stroke-width: 4; }

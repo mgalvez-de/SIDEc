@@ -214,8 +214,6 @@
 
                 const [x1, y1, x2, y2] = e.box;
                 if (discarded) group.append(svgEl('line', { x1, y1, x2, y2, class: 'an-strike' }));
-                // Marca de cambio (reclasificada o aceptada) en la esquina superior derecha
-                if (decision && !discarded) group.append(svgEl('circle', { cx: x2, cy: y1, 'data-screen-r': 5, fill: '#fff', stroke: color, class: 'an-mark' }));
             }
 
             group.setAttribute('class', classes.join(' '));
